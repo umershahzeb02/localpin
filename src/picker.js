@@ -7,6 +7,10 @@
   }
   const SERVER = "__LOCALPIN_SERVER__";
   const TOKEN = "__LOCALPIN_TOKEN__";
+  const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+  const SEND_KEYS = MAC ? "⌘↵" : "Ctrl↵";
+  const AREA_MIN = 6;
+  const MAX_PICKS = 20;
 
   // Everything lives in a shadow root, so the app's styles can't touch it and it can't touch them.
   const host = document.createElement("localpin-root");
@@ -14,70 +18,163 @@
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `
 <style>
-  :host { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; --bg: #ffffff; --fg: #14171a; --muted: #5b6670; --line: #dfe4e8; --accent: #1b7fc4; --accent-fg: #ffffff; --ok: #1f8a52; }
-  @media (prefers-color-scheme: dark) { :host { --bg: #1a1e22; --fg: #eef1f4; --muted: #a3adb7; --line: #323940; --accent: #5fb4ec; --accent-fg: #0d1a24; --ok: #5cc98e; } }
-  * { box-sizing: border-box; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
-  button { font: inherit; cursor: pointer; }
-  .fab { pointer-events: auto; position: fixed; right: 16px; bottom: 16px; display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border: 0; border-radius: 9999px; background: var(--fg); color: var(--bg); font-size: 13px; font-weight: 600; box-shadow: 0 6px 20px rgb(0 0 0 / 22%); }
+  :host { --bg: #ffffff; --fg: #14171a; --muted: #5b6670; --line: #dfe4e8; --well: #f5f6f8; --accent: #1b7fc4; --accent-soft: rgba(27, 127, 196, 0.10); --accent-fg: #ffffff; --ok: #1f8a52; --ok-soft: rgba(31, 138, 82, 0.35); --ask: #b45f06; --bar: rgba(255, 255, 255, 0.72); --bar-fg: #6e6e73; --key: #ffffff; --key-fg: #1d1d1f; --chip: #f1f3f5; --shadow: rgba(0, 0, 0, 0.18); }
+  @media (prefers-color-scheme: dark) { :host { --bg: #1a1e22; --fg: #eef1f4; --muted: #a3adb7; --line: #323940; --well: #23282d; --accent: #5fb4ec; --accent-soft: rgba(95, 180, 236, 0.14); --accent-fg: #0d1a24; --ok: #5cc98e; --ok-soft: rgba(92, 201, 142, 0.4); --ask: #f0a04b; --bar: rgba(30, 34, 38, 0.72); --bar-fg: #a3adb7; --key: #2c3238; --key-fg: #eef1f4; --chip: #2a3036; --shadow: rgba(0, 0, 0, 0.45); } }
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", ui-sans-serif, system-ui, "Segoe UI", sans-serif; }
+  button { cursor: pointer; }
+  button:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+
+  .fab { pointer-events: auto; position: fixed; right: 16px; bottom: 16px; display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border: 0; border-radius: 9999px; background: var(--fg); color: var(--bg); font-size: 13px; font-weight: 600; box-shadow: 0 6px 20px var(--shadow); }
   .fab[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); }
-  .fab:focus-visible, .pop button:focus-visible, .pop textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .hl { position: fixed; border-radius: 4px; outline: 2px solid var(--accent); background: rgb(27 127 196 / 10%); transition: all 60ms ease-out; }
-  .tag { position: fixed; max-width: 360px; padding: 3px 8px; border-radius: 6px; background: var(--accent); color: var(--accent-fg); font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .pop { pointer-events: auto; position: fixed; width: 320px; display: grid; gap: 8px; padding: 12px; border-radius: 12px; background: var(--bg); color: var(--fg); box-shadow: 0 0 0 1px var(--line), 0 16px 40px rgb(0 0 0 / 22%); }
+
+  .box { position: fixed; pointer-events: none; }
+  .hl { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent); }
+  .start { border: 1.5px dashed var(--accent); opacity: 0.7; }
+  .faint { box-shadow: 0 0 0 2px var(--accent); opacity: 0.45; }
+  .area { border: 2px dashed var(--accent); background: var(--accent-soft); border-radius: 6px; }
+  .flash { box-shadow: 0 0 0 3px var(--ok-soft); animation: flash 1.4s ease-out forwards; }
+  .flash.locate { box-shadow: 0 0 0 3px var(--accent); }
+  @keyframes flash { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
+
+  .tag { position: fixed; display: flex; align-items: center; gap: 6px; max-width: 520px; height: 24px; padding: 0 8px; border-radius: 6px; background: var(--accent); color: var(--accent-fg); font-size: 12px; white-space: nowrap; overflow: hidden; }
+  .tag b { font-weight: 700; }
+  .tag .dim { opacity: 0.75; }
+  .tag .size { opacity: 0.8; font-variant-numeric: tabular-nums; }
+
+  .bar { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; height: 38px; padding: 0 12px; border-radius: 12px; background: var(--bar); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); color: var(--bar-fg); font-size: 12px; font-weight: 500; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 8px 28px rgba(0, 0, 0, 0.12); white-space: nowrap; }
+  .bar span { display: inline-flex; align-items: center; gap: 6px; }
+  kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 5px; background: var(--key); color: var(--key-fg); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.18), 0 1px 0 rgba(0, 0, 0, 0.14); font-size: 11px; font-weight: 600; transition: background-color 120ms, color 120ms; }
+  kbd.on { background: var(--accent); color: var(--accent-fg); }
+
+  .badge { position: fixed; display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; border: 2px solid var(--bg); border-radius: 9999px; background: var(--accent); color: var(--accent-fg); font-size: 10px; font-weight: 700; box-shadow: 0 2px 6px var(--shadow); }
+
+  .pop { pointer-events: auto; position: fixed; width: 340px; display: grid; gap: 10px; padding: 12px; border-radius: 12px; background: var(--bg); color: var(--fg); box-shadow: 0 0 0 1px var(--line), 0 16px 40px var(--shadow); }
   .target { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .target b { color: var(--fg); font-weight: 600; }
+  .picked { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+  .picked li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .picked li span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .picked b { color: var(--fg); font-weight: 600; }
+  .num { flex: none; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 9999px; background: var(--accent); color: var(--accent-fg); font-size: 9px; font-weight: 700; }
   textarea { width: 100%; min-height: 76px; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--fg); font-size: 14px; line-height: 1.45; }
-  .row { display: flex; align-items: center; gap: 8px; }
-  .hint { flex: 1; font-size: 12px; color: var(--muted); }
-  .cancel { height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--fg); font-size: 13px; }
-  .send { height: 30px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--accent); color: var(--accent-fg); font-size: 13px; font-weight: 600; }
-  .send:disabled { opacity: 0.5; cursor: default; }
-  .pin { pointer-events: auto; position: fixed; display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border: 2px solid var(--bg); border-radius: 9999px; background: var(--accent); color: var(--accent-fg); font-size: 11px; font-weight: 700; box-shadow: 0 2px 8px rgb(0 0 0 / 25%); }
-  .pin.done { background: var(--ok); }
+  .row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+  .ghost { height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--fg); font-size: 13px; font-weight: 500; }
+  .primary { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px 0 14px; border: 0; border-radius: 8px; background: var(--accent); color: var(--accent-fg); font-size: 13px; font-weight: 600; }
+  .primary kbd { min-width: 0; height: 18px; background: rgba(255, 255, 255, 0.2); color: inherit; box-shadow: none; }
+  .primary:disabled, .fixed:disabled { opacity: 0.5; cursor: default; }
+  .fixed { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--ok); color: #ffffff; font-size: 13px; font-weight: 600; }
+
+  .work { position: fixed; overflow: visible; pointer-events: none; }
+  .work rect { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; animation: march 0.7s linear infinite; }
+  @keyframes march { to { stroke-dashoffset: -10; } }
+  @media (prefers-reduced-motion: reduce) { .work rect, .flash { animation: none; } }
+
+  .pin { pointer-events: auto; position: fixed; display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 5px; border: 2px solid var(--bg); border-radius: 9999px; background: var(--accent); color: var(--accent-fg); font-size: 11px; font-weight: 700; box-shadow: 0 2px 8px var(--shadow); }
+  .pin.done { background: var(--ok); color: #ffffff; }
+  .pin.ask { background: var(--ask); color: #ffffff; }
+
+  .cards { position: fixed; right: 16px; bottom: 64px; display: grid; gap: 8px; justify-items: end; }
+  .card { pointer-events: auto; width: 360px; display: grid; gap: 10px; padding: 12px; border-radius: 12px; background: var(--bg); color: var(--fg); font-size: 13px; line-height: 1.45; box-shadow: 0 0 0 1px var(--line), 0 16px 40px var(--shadow); }
+  .card header { display: flex; align-items: center; gap: 8px; }
+  .av { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 9999px; background: var(--fg); color: var(--bg); font-size: 11px; font-weight: 700; }
+  .who { font-weight: 600; }
+  .when { color: var(--muted); font-size: 12px; }
+  .x { margin-left: auto; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); }
+  .quote { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; height: 30px; padding: 0 8px; border: 0; border-radius: 8px; background: var(--well); color: var(--muted); font-size: 12px; text-align: left; }
+  .quote .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .msg { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .msg code { padding: 1px 4px; border-radius: 4px; background: var(--chip); }
+  .card.answering .msg { color: var(--muted); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chips code { display: inline-flex; align-items: center; height: 22px; padding: 0 6px; border-radius: 5px; background: var(--chip); color: var(--muted); }
+  .card textarea { min-height: 56px; font-size: 13px; }
+
   .toasts { position: fixed; right: 16px; bottom: 64px; display: grid; gap: 8px; justify-items: end; }
-  .toast { pointer-events: auto; max-width: 360px; padding: 10px 12px; border-radius: 10px; background: var(--bg); color: var(--fg); font-size: 13px; line-height: 1.45; box-shadow: 0 0 0 1px var(--line), 0 10px 30px rgb(0 0 0 / 20%); }
+  .toast { pointer-events: auto; max-width: 360px; padding: 10px 12px; border-radius: 10px; background: var(--bg); color: var(--fg); font-size: 13px; line-height: 1.45; box-shadow: 0 0 0 1px var(--line), 0 10px 30px var(--shadow); }
   .toast b { font-weight: 600; }
-  [hidden] { display: none !important; }
 </style>
-<button class="fab" type="button" aria-pressed="false" title="Pick an element to comment on (Alt+Shift+F)">Feedback</button>
-<div class="hl" hidden></div>
+<div class="layer"></div>
+<div class="box hl" hidden></div>
+<div class="box start" hidden></div>
+<div class="box area" hidden></div>
 <div class="tag" hidden></div>
+<div class="bar" hidden>
+  <span><kbd data-key="up">↑</kbd>Parent</span>
+  <span><kbd data-key="down">↓</kbd>Child</span>
+  <span><kbd data-key="shift">⇧</kbd>Add</span>
+  <span><kbd data-key="drag">Drag</kbd>Area</span>
+  <span><kbd data-key="esc">Esc</kbd>Stop</span>
+</div>
 <form class="pop" hidden>
   <div class="target"></div>
+  <ol class="picked" hidden></ol>
   <textarea aria-label="Your note" placeholder="What should change here?"></textarea>
   <div class="row">
-    <span class="hint">Ctrl+Enter to send</span>
-    <button class="cancel" type="button">Cancel</button>
-    <button class="send" type="submit">Send</button>
+    <button class="ghost cancel" type="button">Cancel</button>
+    <button class="primary send" type="submit">Send<kbd>${SEND_KEYS}</kbd></button>
   </div>
 </form>
 <div class="pins"></div>
-<div class="toasts" role="status" aria-live="polite"></div>`;
+<div class="cards" role="status" aria-live="polite"></div>
+<div class="toasts" role="status" aria-live="polite"></div>
+<button class="fab" type="button" aria-pressed="false" title="Pick an element to comment on (Alt+Shift+F)"></button>`;
   document.documentElement.appendChild(host);
 
   const $ = (selector) => root.querySelector(selector);
   const fab = $(".fab");
   const hl = $(".hl");
+  const startBox = $(".start");
+  const areaBox = $(".area");
   const tag = $(".tag");
+  const bar = $(".bar");
   const pop = $(".pop");
   const targetLine = $(".target");
-  const note = $("textarea");
+  const pickedList = $(".picked");
+  const note = $(".pop textarea");
   const sendButton = $(".send");
+  const layer = $(".layer");
   const pinsLayer = $(".pins");
+  const cards = $(".cards");
   const toasts = $(".toasts");
 
-  let picking = false;
-  let hovered = null;
-  let chosen = null;
-  const pins = new Map();
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const icon = (paths, size = 14, width = 2) => {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    for (const [key, value] of Object.entries({ "aria-hidden": "true", width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": width, "stroke-linecap": "round", "stroke-linejoin": "round" }))
+      svg.setAttribute(key, String(value));
+    for (const d of paths) {
+      const path = document.createElementNS(SVG_NS, "path");
+      path.setAttribute("d", d);
+      svg.append(path);
+    }
+    return svg;
+  };
+  const CURSOR = ["M4 4l7 17 2.5-7.5L21 11z"];
+  const TICK = ["M5 12.5l4.5 4.5L19 7.5"];
+  const CLOSE = ["M6 6l12 12M18 6L6 18"];
+  const LOCATE = ["M12 5a7 7 0 1 0 0 14a7 7 0 1 0 0-14", "M12 2v3M12 19v3M2 12h3M19 12h3"];
 
-  // ---- What the chosen element is ------------------------------------------------------------
+  const el = (name, props = {}, ...children) => {
+    const node = document.createElement(name);
+    for (const [key, value] of Object.entries(props)) {
+      if (key === "class") node.className = value;
+      else if (key === "text") node.textContent = value;
+      else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value);
+    }
+    node.append(...children.filter(Boolean));
+    return node;
+  };
+
+  // ---- What an element is ----------------------------------------------------------------------
 
   const cssEscape = (value) => (window.CSS && CSS.escape ? CSS.escape(value) : value.replace(/[^\w-]/g, "\\$&"));
 
-  function selectorOf(el) {
+  function selectorOf(target) {
     const parts = [];
-    for (let node = el; node && node.nodeType === 1 && node !== document.body && parts.length < 7; node = node.parentElement) {
+    for (let node = target; node && node.nodeType === 1 && node !== document.body && parts.length < 7; node = node.parentElement) {
       if (node.id && document.querySelectorAll(`#${cssEscape(node.id)}`).length === 1) {
         parts.unshift(`#${cssEscape(node.id)}`);
         break;
@@ -103,20 +200,26 @@
   // Framework layers (routers, providers, boundaries) say nothing about where in the app it is.
   const FRAMEWORK = /^(LayoutRouterContext|SegmentViewNode|ClientPageRoot|ClientSegmentRoot|InnerLayoutRouter|OuterLayoutRouter|RenderFromTemplateContext|ScrollAndFocusHandler|InnerScrollAndFocusHandler|LoadingBoundary|HotReload|AppRouter|Router|ServerRoot|Root|AppContainer|ReactDevOverlay|DevRootHTTPAccessFallbackBoundary)$|(Provider|Context|Boundary|Consumer|Handler|HandlerNew|Router)$/;
 
+  const fiberOf = (node) => {
+    const key = Object.keys(node).find((k) => k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$"));
+    return key ? node[key] : undefined;
+  };
+  const nameOfType = (type) =>
+    type && typeof type !== "string"
+      ? type.displayName || type.name || type.render?.displayName || type.render?.name || type.type?.displayName || type.type?.name
+      : undefined;
+  const usable = (name) => name && name.length > 2 && !/^(Anonymous|Fragment|Suspense)$/.test(name) && !FRAMEWORK.test(name);
+
   // React keeps each element's fiber on the DOM node in development; its owners name the components.
-  function reactOf(el) {
-    for (let node = el; node; node = node.parentElement) {
-      const key = Object.keys(node).find((k) => k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$"));
-      if (!key) continue;
+  function reactOf(target) {
+    for (let node = target; node; node = node.parentElement) {
+      const start = fiberOf(node);
+      if (!start) continue;
       const names = [];
       let source;
-      for (let fiber = node[key]; fiber && names.length < 8; fiber = fiber.return) {
-        const type = fiber.type;
-        if (!type || typeof type === "string") continue;
-        const name =
-          type.displayName || type.name || type.render?.displayName || type.render?.name || type.type?.displayName || type.type?.name;
-        if (name && name.length > 2 && !/^(Anonymous|Fragment|Suspense)$/.test(name) && !FRAMEWORK.test(name) && names[names.length - 1] !== name)
-          names.push(name);
+      for (let fiber = start; fiber && names.length < 8; fiber = fiber.return) {
+        const name = nameOfType(fiber.type);
+        if (usable(name) && names[names.length - 1] !== name) names.push(name);
         if (!source && fiber._debugSource) source = `${fiber._debugSource.fileName}:${fiber._debugSource.lineNumber}`;
       }
       return { components: names.reverse(), source };
@@ -124,50 +227,232 @@
     return { components: [], source: undefined };
   }
 
-  function describe(el) {
-    const rect = el.getBoundingClientRect();
-    const react = reactOf(el);
-    const text = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+  /** The component an element is the outermost node of, so a step out names the card, not its tag. */
+  function ownName(target) {
+    const fiber = fiberOf(target);
+    for (let owner = fiber?.return; owner && typeof owner.type !== "string"; owner = owner.return) {
+      const name = nameOfType(owner.type);
+      if (usable(name)) return name;
+    }
+    return undefined;
+  }
+  const stepName = (target) => ownName(target) ?? target.localName;
+  const textOf = (target, max) => (target.innerText || target.textContent || "").replace(/\s+/g, " ").trim().slice(0, max);
+  const quickText = (target, max) => (target.textContent || "").slice(0, max * 4).replace(/\s+/g, " ").trim().slice(0, max);
+  const sizeOf = (rect) => `${Math.round(rect.width)} × ${Math.round(rect.height)}`;
+
+  function describe(target) {
+    const rect = target.getBoundingClientRect();
+    const react = reactOf(target);
     return {
-      selector: selectorOf(el),
-      tag: el.localName,
-      text: text.slice(0, 300),
+      selector: selectorOf(target),
+      tag: target.localName,
+      text: textOf(target, 300),
       label:
-        el.getAttribute("aria-label") || el.getAttribute("title") || el.getAttribute("alt") || el.getAttribute("placeholder") || undefined,
-      role: el.getAttribute("role") || undefined,
+        target.getAttribute("aria-label") || target.getAttribute("title") || target.getAttribute("alt") || target.getAttribute("placeholder") || undefined,
+      role: target.getAttribute("role") || undefined,
       components: react.components,
       source: react.source,
-      html: el.outerHTML.replace(/\s+/g, " ").slice(0, 800),
+      html: target.outerHTML.replace(/\s+/g, " ").slice(0, 800),
       rect: { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) },
     };
   }
 
-  const shortName = (el) => {
-    const react = reactOf(el);
-    const component = react.components[react.components.length - 1];
-    const text = (el.innerText || "").replace(/\s+/g, " ").trim().slice(0, 40);
-    return [component, `<${el.localName}>`, text && `“${text}”`].filter(Boolean).join(" ");
-  };
+  /**
+   * "ProjectCard button “Open”": the component it sits in, its tag and the start of its text. A hover
+   * reads the text cheaply; the note reads it as the page shows it, words spaced.
+   */
+  function phrase(target, quick = false) {
+    const component = reactOf(target).components.at(-1);
+    const text = quick ? quickText(target, 40) : textOf(target, 40);
+    return { strong: component ?? target.localName, rest: [component ? target.localName : undefined, text && `“${text}”`].filter(Boolean).join(" ") };
+  }
+
+  // ---- Boxes drawn over the page ---------------------------------------------------------------
+
+  const radiusOf = (target) => parseFloat(getComputedStyle(target).borderTopLeftRadius) || 0;
+
+  function place(node, rect, radius) {
+    Object.assign(node.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+    if (radius !== undefined) node.style.borderRadius = `${radius}px`;
+    node.hidden = false;
+  }
+
+  /** The dashed line that moves clockwise round what the agent is working on. */
+  function workBox() {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("class", "work");
+    svg.setAttribute("aria-hidden", "true");
+    svg.append(document.createElementNS(SVG_NS, "rect"));
+    layer.append(svg);
+    return svg;
+  }
+  function placeWork(svg, rect, radius) {
+    const width = rect.width + 4;
+    const height = rect.height + 4;
+    Object.assign(svg.style, { left: `${rect.left - 2}px`, top: `${rect.top - 2}px` });
+    svg.setAttribute("width", String(width));
+    svg.setAttribute("height", String(height));
+    const box = svg.firstChild;
+    for (const [key, value] of Object.entries({ x: 1, y: 1, width: Math.max(0, width - 2), height: Math.max(0, height - 2), rx: radius + 1 }))
+      box.setAttribute(key, String(value));
+  }
+
+  function flash(rect, radius, kind = "") {
+    const node = el("div", { class: `box flash ${kind}` });
+    layer.append(node);
+    place(node, rect, radius);
+    setTimeout(() => node.remove(), 1500);
+  }
 
   // ---- Picking ---------------------------------------------------------------------------------
 
-  const isOurs = (el) => el === host || host.contains(el);
+  let picking = false;
+  let hovered = null; // what the pointer is over
+  let current = null; // what is chosen now: the hovered element, or one ↑ and ↓ stepped to
+  let below = []; // the elements ↑ stepped out of, so ↓ goes back the same way
+  let picks = []; // elements ⇧ Click added
+  let drag = null; // { x, y, active }
+  let dragArea = null; // the rect being dragged, in viewport coordinates
+  let skipClick = false;
+  let pickBoxes = [];
+  let composing = null; // { elements, area }
 
-  function show(el) {
-    const rect = el.getBoundingClientRect();
-    Object.assign(hl.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
-    hl.hidden = false;
-    tag.textContent = shortName(el);
+  const isOurs = (target) => target === host || host.contains(target);
+  const keyNode = (name) => bar.querySelector(`[data-key="${name}"]`);
+  const pressKey = (name, ms = 450) => {
+    const node = keyNode(name);
+    node.classList.add("on");
+    clearTimeout(node.timer);
+    if (ms) node.timer = setTimeout(() => node.classList.remove("on"), ms);
+  };
+  const releaseKey = (name) => keyNode(name).classList.remove("on");
+
+  function showLabel(target, rect) {
+    tag.textContent = "";
+    if (hovered && target !== hovered) {
+      // Stepped out: the trail from its parent down to where it started.
+      const parent = target.parentElement && target.parentElement !== document.body ? stepName(target.parentElement) : undefined;
+      const child = below.at(-1) ? stepName(below.at(-1)) : undefined;
+      if (parent) tag.append(el("span", { class: "dim", text: parent }), el("span", { class: "dim", text: "›" }));
+      tag.append(el("b", { text: stepName(target) }));
+      if (child) tag.append(el("span", { class: "dim", text: "›" }), el("span", { class: "dim", text: child }));
+    } else {
+      const { strong, rest } = phrase(target, true);
+      tag.append(el("b", { text: strong }));
+      if (rest) tag.append(el("span", { class: "dim", text: rest }));
+    }
+    tag.append(el("span", { class: "size", text: sizeOf(rect) }));
     tag.hidden = false;
-    tag.style.left = `${Math.max(4, Math.min(rect.left, window.innerWidth - tag.offsetWidth - 4))}px`;
-    tag.style.top = `${rect.top > 28 ? rect.top - 26 : rect.bottom + 4}px`;
+    const left = Math.max(4, Math.min(rect.left, window.innerWidth - tag.offsetWidth - 4));
+    Object.assign(tag.style, { left: `${left}px`, top: `${rect.top > 30 ? rect.top - 30 : rect.bottom + 6}px` });
+  }
+
+  function showCurrent() {
+    if (!current || !current.isConnected) {
+      hl.hidden = true;
+      tag.hidden = true;
+      startBox.hidden = true;
+      return;
+    }
+    const rect = current.getBoundingClientRect();
+    place(hl, rect, radiusOf(current));
+    if (composing) tag.hidden = true;
+    else showLabel(current, rect);
+    if (hovered && hovered !== current && hovered.isConnected) place(startBox, hovered.getBoundingClientRect(), radiusOf(hovered));
+    else startBox.hidden = true;
+  }
+
+  function drawPicks() {
+    for (const node of pickBoxes) node.remove();
+    pickBoxes = [];
+    picks.forEach((target, index) => {
+      if (!target.isConnected) return;
+      const rect = target.getBoundingClientRect();
+      const box = el("div", { class: "box hl" });
+      const badge = el("span", { class: "badge", text: String(index + 1) });
+      layer.append(box, badge);
+      place(box, rect, radiusOf(target));
+      Object.assign(badge.style, { left: `${rect.left - 9}px`, top: `${rect.top - 9}px` });
+      pickBoxes.push(box, badge);
+    });
+  }
+
+  /** The outermost elements wholly inside an area: the cards in it, not every span in each card. */
+  function elementsIn(area) {
+    const inside = [];
+    for (const node of document.body.querySelectorAll("*")) {
+      if (isOurs(node)) continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+      if (rect.left >= area.left && rect.top >= area.top && rect.right <= area.left + area.width && rect.bottom <= area.top + area.height) inside.push(node);
+    }
+    const set = new Set(inside);
+    let outer = inside.filter((node) => !set.has(node.parentElement));
+    // An area round three cards also holds the row they sit in: name the cards, not the row.
+    while (outer.length === 1) {
+      const within = [...outer[0].children].filter((child) => set.has(child));
+      if (within.length < 2) break;
+      outer = within;
+    }
+    return outer.slice(0, MAX_PICKS);
+  }
+
+  const areaFrom = (event) => ({
+    left: Math.min(drag.x, event.clientX),
+    top: Math.min(drag.y, event.clientY),
+    width: Math.abs(event.clientX - drag.x),
+    height: Math.abs(event.clientY - drag.y),
+  });
+
+  let insideBoxes = [];
+  let insideTimer = 0;
+  function drawInside(area) {
+    for (const node of insideBoxes) node.remove();
+    insideBoxes = [];
+    const found = elementsIn(area);
+    for (const target of found) {
+      const box = el("div", { class: "box faint" });
+      layer.append(box);
+      place(box, target.getBoundingClientRect(), radiusOf(target));
+      insideBoxes.push(box);
+    }
+    return found;
+  }
+
+  function areaLabel(found, area) {
+    tag.textContent = "";
+    const names = [...new Set(found.map(stepName))];
+    const what = found.length === 0 ? undefined : names.length === 1 ? `${found.length} ${names[0]}${found.length > 1 ? "s" : ""}` : `${found.length} elements`;
+    tag.append(el("b", { text: "Area" }));
+    if (what) tag.append(el("span", { class: "dim", text: what }));
+    tag.append(el("span", { class: "size", text: sizeOf(area) }));
+    tag.hidden = false;
+    Object.assign(tag.style, { left: `${Math.max(4, area.left)}px`, top: `${area.top > 30 ? area.top - 30 : area.top + area.height + 6}px` });
   }
 
   function onMove(event) {
-    const el = event.target;
-    if (!(el instanceof Element) || isOurs(el) || el === hovered) return;
-    hovered = el;
-    show(el);
+    if (drag) {
+      if (!drag.active && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > AREA_MIN) {
+        drag.active = true;
+        hl.hidden = true;
+        startBox.hidden = true;
+        pressKey("drag", 0);
+      }
+      if (drag.active) {
+        dragArea = areaFrom(event);
+        place(areaBox, { left: dragArea.left, top: dragArea.top, width: dragArea.width, height: dragArea.height });
+        clearTimeout(insideTimer);
+        insideTimer = setTimeout(() => areaLabel(drawInside(dragArea), dragArea), 60);
+        return;
+      }
+    }
+    const target = event.target;
+    if (!(target instanceof Element) || isOurs(target) || target === hovered) return;
+    hovered = target;
+    current = target;
+    below = [];
+    showCurrent();
   }
 
   function swallow(event) {
@@ -176,139 +461,433 @@
     event.stopPropagation();
   }
 
+  // The drag is read from pointer events: cancelling pointerdown, which keeps the app from
+  // reacting, also stops the browser sending the mouse events that would follow it.
+  function onDown(event) {
+    if (isOurs(event.target) || event.button !== 0) return;
+    swallow(event);
+    drag = { x: event.clientX, y: event.clientY, active: false };
+  }
+
+  function onUp(event) {
+    if (isOurs(event.target)) return;
+    swallow(event);
+    if (drag?.active) {
+      const area = areaFrom(event);
+      const found = elementsIn(area);
+      const middle = document.elementFromPoint(area.left + area.width / 2, area.top + area.height / 2);
+      const elements = found.length ? found : middle && !isOurs(middle) ? [middle] : [];
+      skipClick = true;
+      drag = null;
+      releaseKey("drag");
+      setTimeout(() => {
+        skipClick = false;
+        if (elements.length) openComposer({ elements, area });
+        else clearArea();
+      }, 0);
+    }
+    drag = null;
+  }
+
   function onClick(event) {
     if (isOurs(event.target)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.target instanceof Element) choose(event.target);
+    swallow(event);
+    if (skipClick) {
+      skipClick = false;
+      return;
+    }
+    if (!(event.target instanceof Element)) return;
+    // A step out with ↑ is kept when the click lands inside what was stepped to.
+    const target = current && current.contains(event.target) ? current : event.target;
+    if (event.shiftKey) {
+      const at = picks.indexOf(target);
+      if (at >= 0) picks.splice(at, 1);
+      else if (picks.length < MAX_PICKS) picks.push(target);
+      drawPicks();
+      return;
+    }
+    const elements = picks.includes(target) ? picks : [...picks, target];
+    openComposer({ elements: elements.slice(0, MAX_PICKS) });
+  }
+
+  function onKey(event) {
+    if (!picking || !pop.hidden) return;
+    if (event.key === "Shift") pressKey("shift", 0);
+    if (event.key === "ArrowUp" && current) {
+      event.preventDefault();
+      const parent = current.parentElement;
+      if (parent && parent !== document.documentElement && parent !== document.body) {
+        below.push(current);
+        current = parent;
+        showCurrent();
+      }
+      pressKey("up");
+    } else if (event.key === "ArrowDown" && current) {
+      event.preventDefault();
+      const child = below.pop() ?? current.firstElementChild;
+      if (child) {
+        current = child;
+        showCurrent();
+      }
+      pressKey("down");
+    } else if (event.key === "Enter" && (current || picks.length)) {
+      event.preventDefault();
+      const elements = current && !picks.includes(current) ? [...picks, current] : picks;
+      openComposer({ elements });
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      pressKey("esc");
+      setPicking(false);
+    }
+  }
+  const onKeyUp = (event) => {
+    if (event.key === "Shift") releaseKey("shift");
+  };
+
+  function clearArea() {
+    areaBox.hidden = true;
+    for (const node of insideBoxes) node.remove();
+    insideBoxes = [];
+    dragArea = null;
   }
 
   function setPicking(on) {
     picking = on;
     fab.setAttribute("aria-pressed", String(on));
-    fab.textContent = on ? "Click an element · Esc to stop" : "Feedback";
+    fab.replaceChildren(icon(CURSOR, 16), document.createTextNode(on ? "Picking" : "Feedback"));
+    bar.hidden = !on;
     const options = { capture: true };
-    if (on) {
-      document.addEventListener("mousemove", onMove, options);
-      document.addEventListener("click", onClick, options);
-      for (const type of ["mousedown", "mouseup", "pointerdown", "pointerup"]) document.addEventListener(type, swallow, options);
-      document.documentElement.style.cursor = "crosshair";
-    } else {
-      document.removeEventListener("mousemove", onMove, options);
-      document.removeEventListener("click", onClick, options);
-      for (const type of ["mousedown", "mouseup", "pointerdown", "pointerup"]) document.removeEventListener(type, swallow, options);
-      document.documentElement.style.cursor = "";
-      if (!chosen) {
-        hl.hidden = true;
-        tag.hidden = true;
-      }
+    const method = on ? "addEventListener" : "removeEventListener";
+    document[method]("pointermove", onMove, options);
+    document[method]("pointerdown", onDown, options);
+    document[method]("pointerup", onUp, options);
+    document[method]("click", onClick, options);
+    for (const type of ["mousedown", "mouseup", "dblclick", "contextmenu"]) document[method](type, swallow, options);
+    document.documentElement.style.cursor = on ? "crosshair" : "";
+    // Dragging out an area would otherwise select the page's text.
+    document.documentElement.style.userSelect = on ? "none" : "";
+    if (!on) {
+      drag = null;
       hovered = null;
+      if (!composing) {
+        current = null;
+        below = [];
+        picks = [];
+        drawPicks();
+        clearArea();
+        showCurrent();
+      }
     }
   }
 
-  function choose(el) {
-    chosen = el;
+  // ---- The note --------------------------------------------------------------------------------
+
+  const union = (rects) => {
+    const left = Math.min(...rects.map((r) => r.left));
+    const top = Math.min(...rects.map((r) => r.top));
+    return { left, top, width: Math.max(...rects.map((r) => r.right)) - left, height: Math.max(...rects.map((r) => r.bottom)) - top };
+  };
+
+  function openComposer(target) {
+    composing = target;
     setPicking(false);
-    show(el);
-    targetLine.innerHTML = "";
-    const strong = document.createElement("b");
-    strong.textContent = shortName(el);
-    targetLine.append(strong);
-    const rect = el.getBoundingClientRect();
-    const width = 320;
-    const left = Math.min(Math.max(8, rect.left), window.innerWidth - width - 8);
-    const below = rect.bottom + 8;
-    const top = below + 170 < window.innerHeight ? below : Math.max(8, rect.top - 178);
-    Object.assign(pop.style, { left: `${left}px`, top: `${top}px` });
+    const { elements, area } = target;
+    picks = elements.length > 1 && !area ? elements : [];
+    drawPicks();
+    if (elements.length === 1 && !area) {
+      current = elements[0];
+      hovered = elements[0];
+      below = [];
+      showCurrent();
+    } else {
+      hl.hidden = true;
+      startBox.hidden = true;
+      tag.hidden = true;
+    }
+    targetLine.textContent = "";
+    pickedList.textContent = "";
+    pickedList.hidden = true;
+    if (area) {
+      targetLine.append(el("b", { text: "Area" }), document.createTextNode(` · ${elements.length} element${elements.length === 1 ? "" : "s"}`));
+    } else if (elements.length === 1) {
+      const { strong, rest } = phrase(elements[0]);
+      targetLine.append(el("b", { text: strong }), document.createTextNode(rest ? ` ${rest}` : ""));
+    } else {
+      targetLine.append(el("b", { text: `${elements.length} elements` }));
+      elements.forEach((each, index) => {
+        const { strong, rest } = phrase(each);
+        pickedList.append(el("li", {}, el("span", { class: "num", text: String(index + 1) }), el("span", {}, el("b", { text: strong }), document.createTextNode(rest ? ` ${rest}` : ""))));
+      });
+      pickedList.hidden = false;
+    }
+    const rect = area ? { ...area, right: area.left + area.width, bottom: area.top + area.height } : union(elements.map((each) => each.getBoundingClientRect()));
+    const width = 340;
     pop.hidden = false;
+    const height = pop.offsetHeight || 180;
+    const left = Math.min(Math.max(8, rect.left), window.innerWidth - width - 8);
+    const under = rect.top + rect.height + 10;
+    const top = under + height < window.innerHeight ? under : Math.max(8, rect.top - height - 10);
+    Object.assign(pop.style, { left: `${left}px`, top: `${top}px` });
     note.value = "";
     note.focus();
   }
 
-  function closePop() {
+  function closeComposer() {
     pop.hidden = true;
-    chosen = null;
-    hl.hidden = true;
-    tag.hidden = true;
+    composing = null;
+    current = null;
+    hovered = null;
+    below = [];
+    picks = [];
+    drawPicks();
+    clearArea();
+    showCurrent();
   }
 
-  // ---- Sending, pins and replies ---------------------------------------------------------------
+  // ---- Notes, pins and replies -----------------------------------------------------------------
 
-  function toast(html, ms = 6000) {
-    const item = document.createElement("div");
-    item.className = "toast";
-    item.append(html);
+  const notes = new Map();
+
+  function toast(parts, ms = 6000) {
+    const item = el("div", { class: "toast" });
+    for (const [bold, text] of parts) item.append(el(bold ? "b" : "span", { text }));
     toasts.append(item);
     setTimeout(() => item.remove(), ms);
   }
 
-  const textNode = (parts) => {
-    const span = document.createElement("span");
-    for (const [bold, text] of parts) {
-      const piece = document.createElement(bold ? "b" : "span");
-      piece.textContent = text;
-      span.append(piece);
+  /** Where a note is now: each element's box, or the area dragged out, moved with the page's scroll. */
+  function rectsOf(entry) {
+    if (entry.area) {
+      return [{ left: entry.area.x - window.scrollX, top: entry.area.y - window.scrollY, width: entry.area.width, height: entry.area.height, radius: 6 }];
     }
-    return span;
-  };
+    return entry.elements.filter((each) => each.isConnected).map((each) => {
+      const rect = each.getBoundingClientRect();
+      return { left: rect.left, top: rect.top, width: rect.width, height: rect.height, radius: radiusOf(each) };
+    });
+  }
 
-  function placePins() {
-    for (const pin of pins.values()) {
-      if (!pin.el.isConnected) {
-        pin.node.hidden = true;
-        continue;
-      }
-      const rect = pin.el.getBoundingClientRect();
-      pin.node.hidden = false;
-      pin.node.style.left = `${Math.max(2, rect.right - 12)}px`;
-      pin.node.style.top = `${Math.max(2, rect.top - 10)}px`;
+  function setPin(entry) {
+    const pin = entry.pin;
+    pin.className = "pin";
+    pin.textContent = "";
+    if (entry.status === "done") {
+      pin.classList.add("done");
+      pin.append(icon(TICK, 12, 3.5));
+      pin.setAttribute("aria-label", `Note ${entry.n}, answered`);
+    } else if (entry.status === "ask") {
+      pin.classList.add("ask");
+      pin.textContent = "?";
+      pin.setAttribute("aria-label", `Note ${entry.n}, a question for you`);
+    } else {
+      pin.textContent = String(entry.n);
+      pin.setAttribute("aria-label", `Note ${entry.n}, being worked on`);
+    }
+  }
+
+  function placeAll() {
+    if (picks.length) drawPicks();
+    // Mid-drag the area and its label are drawn by the drag itself.
+    if (current && !drag?.active) showCurrent();
+    for (const entry of notes.values()) {
+      const rects = rectsOf(entry);
+      const working = entry.status === "working" || entry.status === "update";
+      entry.work.forEach((svg, index) => {
+        const rect = rects[index];
+        svg.style.display = rect && working ? "" : "none";
+        if (rect && working) placeWork(svg, rect, rect.radius);
+      });
+      const first = rects[0];
+      entry.pin.hidden = !first || entry.status === "cleared";
+      if (first) Object.assign(entry.pin.style, { left: `${Math.max(2, first.left + first.width - 12)}px`, top: `${Math.max(2, first.top - 10)}px` });
     }
   }
   let frame = 0;
-  const schedulePins = () => {
+  const schedule = () => {
     cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(placePins);
+    frame = requestAnimationFrame(placeAll);
   };
-  window.addEventListener("scroll", schedulePins, { capture: true, passive: true });
-  window.addEventListener("resize", schedulePins);
+  window.addEventListener("scroll", schedule, { capture: true, passive: true });
+  window.addEventListener("resize", schedule);
+  // The app re-renders and reflows under us; a slow tick keeps the boxes on their elements.
+  setInterval(() => notes.size && schedule(), 500);
+
+  async function post(path, body) {
+    const response = await fetch(`${SERVER}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-localpin-token": TOKEN },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) throw new Error(`${response.status}`);
+    return response.json();
+  }
 
   async function send(event) {
     event.preventDefault();
     const comment = note.value.trim();
-    if (!comment || !chosen) return;
+    if (!comment || !composing) return;
     sendButton.disabled = true;
-    const el = chosen;
+    const { elements, area } = composing;
     try {
-      const response = await fetch(`${SERVER}/feedback`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-localpin-token": TOKEN },
-        body: JSON.stringify({
-          comment,
-          url: location.href,
-          title: document.title,
-          element: describe(el),
-          viewport: { width: window.innerWidth, height: window.innerHeight },
-        }),
+      const pageArea = area ? { x: area.left + window.scrollX, y: area.top + window.scrollY, width: area.width, height: area.height } : undefined;
+      const described = elements.map(describe);
+      const { id } = await post("/feedback", {
+        comment,
+        url: location.href,
+        title: document.title,
+        element: described[0],
+        ...(described.length > 1 ? { elements: described } : {}),
+        ...(pageArea ? { area: pageArea } : {}),
+        viewport: { width: window.innerWidth, height: window.innerHeight },
       });
-      if (!response.ok) throw new Error(`${response.status}`);
-      const { id } = await response.json();
-      const node = document.createElement("button");
-      node.type = "button";
-      node.className = "pin";
-      node.textContent = String(pins.size + 1);
-      node.title = comment;
-      node.addEventListener("click", () => toast(textNode([[true, `#${id} `], [false, comment]])));
-      pinsLayer.append(node);
-      pins.set(id, { el, node, comment });
-      placePins();
-      closePop();
-      toast(textNode([[true, "Sent. "], [false, "Your agent has it."]]), 3500);
+      const entry = { id, n: notes.size + 1, comment, elements, area: pageArea, status: "working", reply: undefined, card: undefined };
+      entry.work = (pageArea ? [0] : elements).map(() => workBox());
+      entry.pin = el("button", { type: "button", class: "pin", onclick: () => openCard(entry) });
+      pinsLayer.append(entry.pin);
+      setPin(entry);
+      notes.set(id, entry);
+      closeComposer();
+      placeAll();
     } catch (error) {
-      toast(textNode([[true, "Not sent. "], [false, `Is localpin still running? (${error.message})`]]));
+      toast([[true, "Not sent. "], [false, `Is localpin still running? (${error.message})`]]);
     } finally {
       sendButton.disabled = false;
     }
   }
+
+  const ago = (at) => {
+    const minutes = Math.floor((Date.now() - at) / 60_000);
+    if (minutes < 1) return "now";
+    if (minutes < 60) return `${minutes} min`;
+    return `${Math.floor(minutes / 60)} h`;
+  };
+
+  /** The reply's words, with `code` in backticks shown as code, and the files it names as chips. */
+  function words(message) {
+    const text = el("p", { class: "msg" });
+    message.split(/(`[^`]+`)/).forEach((piece) => {
+      if (piece.startsWith("`") && piece.endsWith("`") && piece.length > 2) text.append(el("code", { text: piece.slice(1, -1) }));
+      else if (piece) text.append(document.createTextNode(piece));
+    });
+    const plain = message.replace(/`[^`]+`/g, " ");
+    const files = [...new Set(plain.match(/[\w@./-]+\.(?:tsx?|jsx?|mjs|cjs|css|scss|html|vue|svelte|astro|py|rb|go|rs|md|json)\b/g) ?? [])].slice(0, 4);
+    const chips = files.length ? el("div", { class: "chips" }, ...files.map((file) => el("code", { text: file.split("/").at(-1) }))) : undefined;
+    return [text, chips];
+  }
+
+  function locate(entry) {
+    const rects = rectsOf(entry);
+    const target = entry.area ? undefined : entry.elements.find((each) => each.isConnected);
+    if (target) target.scrollIntoView({ block: "center", behavior: "smooth" });
+    else if (entry.area) window.scrollTo({ top: Math.max(0, entry.area.y - 120), behavior: "smooth" });
+    setTimeout(() => {
+      for (const rect of rectsOf(entry).length ? rectsOf(entry) : rects) flash(rect, rect.radius, "locate");
+    }, 350);
+  }
+
+  function clearNote(entry) {
+    entry.status = "cleared";
+    entry.card?.remove();
+    entry.card = undefined;
+    entry.pin.hidden = true;
+    placeAll();
+    for (const rect of rectsOf(entry)) flash(rect, rect.radius);
+  }
+
+  function backToWork(entry) {
+    entry.status = "working";
+    entry.card?.remove();
+    entry.card = undefined;
+    setPin(entry);
+    placeAll();
+  }
+
+  function answerBox(entry, kind, card) {
+    const box = el("textarea", { "aria-label": kind === "answer" ? "Your answer" : "What's still wrong", placeholder: kind === "answer" ? "Your answer" : "What's still wrong" });
+    const sendAnswer = el("button", { type: "button", class: "primary" }, document.createTextNode("Send"), el("kbd", { text: SEND_KEYS }));
+    const submit = async () => {
+      const text = box.value.trim();
+      if (!text) return;
+      sendAnswer.disabled = true;
+      try {
+        await post("/answer", { id: entry.id, kind, text });
+        backToWork(entry);
+      } catch (error) {
+        toast([[true, "Not sent. "], [false, `Is localpin still running? (${error.message})`]]);
+        sendAnswer.disabled = false;
+      }
+    };
+    sendAnswer.addEventListener("click", submit);
+    box.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        submit();
+      }
+      event.stopPropagation();
+    });
+    const row = el("div", { class: "row" });
+    if (kind === "not-quite") row.append(el("button", { type: "button", class: "ghost", text: "Cancel", onclick: () => showCard(entry) }));
+    row.append(sendAnswer);
+    card.append(el("label", {}, box), row);
+    setTimeout(() => box.focus(), 0);
+  }
+
+  /** The reply as a card: who and when, the note it answers, its words, and what the person can do. */
+  function showCard(entry, { answering = false } = {}) {
+    const reply = entry.reply;
+    const card = el("article", { class: `card${answering ? " answering" : ""}`, "aria-label": `Reply to note ${entry.n}` });
+    const when = el("span", { class: "when", text: reply ? ago(reply.received) : "" });
+    const close = el("button", { type: "button", class: "x", "aria-label": "Close", onclick: () => (entry.status === "done" ? clearNote(entry) : hideCard(entry)) }, icon(CLOSE, 14, 2.2));
+    card.append(el("header", {}, el("span", { class: "av", "aria-hidden": "true", text: "A" }), el("span", { class: "who", text: "Agent" }), when, close));
+    const badge = el("span", { class: "num", text: entry.status === "ask" ? "?" : String(entry.n) });
+    if (entry.status === "done") badge.style.background = "var(--ok)";
+    if (entry.status === "ask") badge.style.background = "var(--ask)";
+    card.append(el("button", { type: "button", class: "quote", "aria-label": `Show note ${entry.n} on the page`, onclick: () => locate(entry) }, badge, el("span", { class: "text", text: entry.comment }), icon(LOCATE, 14)));
+    if (reply) card.append(...words(reply.message).filter(Boolean));
+    else card.append(el("p", { class: "msg", text: "Being worked on." }));
+    if (reply && entry.status === "done" && !answering) {
+      const fixed = el("button", { type: "button", class: "fixed" }, icon(TICK, 14, 3), document.createTextNode("Fixed"));
+      fixed.addEventListener("click", async () => {
+        fixed.disabled = true;
+        try {
+          await post("/answer", { id: entry.id, kind: "fixed" });
+          clearNote(entry);
+        } catch (error) {
+          toast([[true, "Not sent. "], [false, `Is localpin still running? (${error.message})`]]);
+          fixed.disabled = false;
+        }
+      });
+      card.append(el("div", { class: "row" }, el("button", { type: "button", class: "ghost", text: "Not quite", onclick: () => showCard(entry, { answering: true }) }), fixed));
+    } else if (reply && entry.status === "done" && answering) {
+      answerBox(entry, "not-quite", card);
+    } else if (reply && entry.status === "ask") {
+      answerBox(entry, "answer", card);
+    }
+    if (entry.card) entry.card.replaceWith(card);
+    else cards.prepend(card);
+    entry.card = card;
+    entry.when = when;
+    // Three at most; an older one stays a click away on its pin.
+    const shown = [...cards.children];
+    for (const old of shown.slice(3)) {
+      const owner = [...notes.values()].find((each) => each.card === old);
+      if (owner) owner.card = undefined;
+      old.remove();
+    }
+  }
+
+  function hideCard(entry) {
+    entry.card?.remove();
+    entry.card = undefined;
+  }
+
+  function openCard(entry) {
+    if (entry.card) hideCard(entry);
+    else showCard(entry);
+  }
+
+  setInterval(() => {
+    for (const entry of notes.values()) if (entry.card && entry.reply && entry.when) entry.when.textContent = ago(entry.reply.received);
+  }, 30_000);
 
   function listen() {
     const events = new EventSource(`${SERVER}/events?t=${TOKEN}`);
@@ -319,40 +898,45 @@
       } catch {
         return;
       }
-      const pin = pins.get(reply.id);
-      if (pin && reply.done) {
-        pin.node.classList.add("done");
-        pin.node.textContent = "✓";
-      }
-      toast(textNode([[true, pin ? `On “${pin.comment.length > 40 ? `${pin.comment.slice(0, 40)}…` : pin.comment}”: ` : `#${reply.id}: `], [false, reply.message]]), 10000);
+      const entry = notes.get(reply.id);
+      if (!entry) return; // a note from another page or an earlier visit
+      const kind = reply.kind ?? (reply.done === false ? "update" : "done");
+      entry.reply = { ...reply, received: Date.now() };
+      entry.status = kind === "ask" ? "ask" : kind === "update" ? "update" : "done";
+      setPin(entry);
+      placeAll();
+      showCard(entry);
     };
   }
 
   // ---- Wiring ------------------------------------------------------------------------------------
 
+  fab.replaceChildren(icon(CURSOR, 16), document.createTextNode("Feedback"));
   fab.addEventListener("click", () => {
-    if (!pop.hidden) closePop();
+    if (!pop.hidden) closeComposer();
     setPicking(!picking);
   });
-  root.querySelector(".cancel").addEventListener("click", closePop);
+  root.querySelector(".cancel").addEventListener("click", closeComposer);
   pop.addEventListener("submit", send);
   note.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) send(event);
-    if (event.key === "Escape") closePop();
+    if (event.key === "Escape") closeComposer();
+    event.stopPropagation();
   });
   document.addEventListener(
     "keydown",
     (event) => {
       if (event.altKey && event.shiftKey && event.code === "KeyF") {
         event.preventDefault();
-        if (!pop.hidden) closePop();
+        if (!pop.hidden) closeComposer();
         setPicking(!picking);
-      } else if (event.key === "Escape" && picking) {
-        setPicking(false);
+        return;
       }
+      onKey(event);
     },
     true,
   );
+  document.addEventListener("keyup", onKeyUp, true);
 
   listen();
   window.__localpin = { toggle: () => setPicking(!picking) };

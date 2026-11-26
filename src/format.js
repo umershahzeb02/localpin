@@ -1,12 +1,37 @@
-/** One line per note: what was said, about what, and where. */
-export function lineFor(note) {
-  const el = note.element ?? {};
-  const what = [
+/** One element as a phrase: its components, its tag and what it says. */
+function elementWords(el) {
+  return [
     el.components?.length ? el.components.slice(-3).join(" > ") : undefined,
     el.tag ? `<${el.tag}>` : undefined,
     el.text ? `"${el.text.slice(0, 80)}"` : el.label ? `[${el.label}]` : undefined,
   ]
     .filter(Boolean)
     .join(" ");
-  return `[localpin #${note.id}] "${note.comment.replace(/\s+/g, " ")}" on ${what || el.selector || "the page"} at ${note.url ?? "?"}${el.source ? ` (${el.source})` : ""} · selector: ${el.selector ?? "?"}`;
+}
+
+const ANSWERS = {
+  fixed: () => "fixed: the person confirmed it is done",
+  "not-quite": (text) => `not quite: "${text}"`,
+  answer: (text) => `answered: "${text}"`,
+};
+
+/**
+ * One line per entry. A note says what was said, about what, and where; an answer says how the
+ * person answered a reply, under the note's own id, so the agent picks the note up again.
+ */
+export function lineFor(entry) {
+  if (entry.type === "answer") {
+    const words = ANSWERS[entry.kind]?.((entry.text ?? "").replace(/\s+/g, " ")) ?? entry.kind;
+    return `[localpin #${entry.note}] ${words}`;
+  }
+  const note = entry;
+  const el = note.element ?? {};
+  const elements = note.elements ?? [el];
+  const where =
+    elements.length > 1
+      ? `${elements.length} elements: ${elements.map((each, index) => `(${index + 1}) ${elementWords(each) || each.selector}`).join("; ")}`
+      : elementWords(el) || el.selector || "the page";
+  const area = note.area ? `the area ${note.area.width} × ${note.area.height} at ${note.area.x},${note.area.y} with ` : "";
+  const selectors = elements.map((each) => each.selector ?? "?").join(" | ");
+  return `[localpin #${note.id}] "${note.comment.replace(/\s+/g, " ")}" on ${area}${where} at ${note.url ?? "?"}${el.source ? ` (${el.source})` : ""} · selector: ${selectors}`;
 }

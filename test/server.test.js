@@ -129,3 +129,100 @@ test("a note reads as one line: the comment, the element and the page", () => {
     '[localpin #abc123] "Make this blue" on Dialog > Footer <button> "Send" at http://localhost:3000/x · selector: form > button',
   );
 });
+
+const pageHeaders = () => ({ origin: "http://localhost:3000", "content-type": "application/json", "x-localpin-token": running.token });
+
+test("an answer from the page goes into the inbox under its note, for the agent's watch", async () => {
+  const fixed = await call("/answer", { method: "POST", headers: pageHeaders(), body: { id: "abc123", kind: "fixed" } });
+  assert.equal(fixed.status, 201);
+  const notQuite = await call("/answer", { method: "POST", headers: pageHeaders(), body: { id: "abc123", kind: "not-quite", text: "Still wraps at 1024" } });
+  assert.equal(notQuite.status, 201);
+  const lines = readFileSync(running.store.inbox, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(
+    lines.slice(-2).map((entry) => [entry.type, entry.note, entry.kind, entry.text]),
+    [
+      ["answer", "abc123", "fixed", undefined],
+      ["answer", "abc123", "not-quite", "Still wraps at 1024"],
+    ],
+  );
+  assert.equal(lineFor(lines.at(-1)), '[localpin #abc123] not quite: "Still wraps at 1024"');
+  assert.equal(lineFor(lines.at(-2)), "[localpin #abc123] fixed: the person confirmed it is done");
+});
+
+test("an answer needs its words unless it says fixed, and only a local page with the token may send one", async () => {
+  const empty = await call("/answer", { method: "POST", headers: pageHeaders(), body: { id: "abc123", kind: "answer" } });
+  assert.equal(empty.status, 400);
+  const unknown = await call("/answer", { method: "POST", headers: pageHeaders(), body: { id: "abc123", kind: "maybe", text: "x" } });
+  assert.equal(unknown.status, 400);
+  const fromSite = await call("/answer", {
+    method: "POST",
+    headers: { ...pageHeaders(), origin: "https://evil.example" },
+    body: { id: "abc123", kind: "fixed" },
+  });
+  assert.equal(fromSite.status, 403);
+  const fromCli = await call("/answer", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-localpin-token": running.token },
+    body: { id: "abc123", kind: "fixed" },
+  });
+  assert.equal(fromCli.status, 403);
+});
+
+test("a reply says what it is: done, a question, or an update", async () => {
+  const events = await new Promise((resolve, reject) => {
+    const req = request({
+      host: "127.0.0.1",
+      port: running.port,
+      path: `/events?t=${running.token}`,
+      headers: { host: `localhost:${running.port}`, origin: "http://localhost:3000" },
+    });
+    req.on("response", (res) => resolve({ req, res }));
+    req.on("error", reject);
+    req.end();
+  });
+  const received = [];
+  const three = new Promise((resolve) => {
+    events.res.on("data", (chunk) => {
+      for (const part of chunk.toString().split("\n\n")) if (part.startsWith("data:")) received.push(JSON.parse(part.slice(5)));
+      if (received.length === 3) resolve();
+    });
+  });
+  for (const body of [
+    { id: "q1", message: "Two cards a row, or a bigger gap?", kind: "ask" },
+    { id: "q1", message: "Working on it", done: false },
+    { id: "q1", message: "Done" },
+  ])
+    await call("/reply", { method: "POST", headers: { "x-localpin-token": running.token }, body });
+  await three;
+  assert.deepEqual(received.map((reply) => [reply.kind, reply.done]), [["ask", false], ["update", false], ["done", true]]);
+  events.req.destroy();
+});
+
+test("a note can be about several elements, or an area with what is inside it", () => {
+  const many = cleanNote({
+    comment: "Line these up",
+    elements: [
+      { tag: "h3", text: "Website redesign", selector: "section > h3" },
+      { tag: "button", text: "Open", selector: "section > button" },
+    ],
+    area: { x: 220.4, y: 84, width: 792, height: 184, extra: "dropped" },
+  });
+  assert.equal(many.element.tag, "h3");
+  assert.equal(many.elements.length, 2);
+  assert.deepEqual(many.area, { x: 220, y: 84, width: 792, height: 184 });
+  assert.equal(
+    lineFor({ id: "m1", ...many, url: "http://localhost:3000/p" }),
+    '[localpin #m1] "Line these up" on the area 792 × 184 at 220,84 with 2 elements: (1) <h3> "Website redesign"; (2) <button> "Open" at http://localhost:3000/p · selector: section > h3 | section > button',
+  );
+  const one = cleanNote({ comment: "x", elements: [], element: { tag: "a" } });
+  assert.equal(one.elements, undefined);
+  assert.equal(one.element.tag, "a");
+});
+
+test("the setup page offers the bookmark or the script tag, the command, and a prompt to paste", async () => {
+  const page = await call("/");
+  assert.equal(page.status, 200);
+  for (const words of ["Add it to your app", "Drag to your bookmarks bar", "Script tag", "npx localpin watch", "in the background and monitor it", "Click Feedback"])
+    assert.ok(page.body.includes(words), words);
+  assert.ok(page.body.includes(`picker.js?t=${running.token}`));
+});

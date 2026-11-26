@@ -10,19 +10,26 @@ It works like comments on a design canvas, but on the app you're running on loca
 npx localpin
 ```
 
-That starts a small server on `http://localhost:3999`. Open it, then drag the **localpin** button to your bookmarks bar.
+That starts a small server on `http://localhost:3999`. Open it for the three setup steps: add localpin to your app, tell your agent, and press Feedback. The page has a prompt you can paste to your agent as it is.
 
-On your app, click the bookmark and a **Feedback** button appears in the corner. You can also press `Alt+Shift+F`. Then:
-
-1. Press **Feedback**. Elements highlight as you hover over them.
-2. Click the one you mean and type your note.
-3. Press **Send**, or `Ctrl+Enter`.
-
-You can also load the picker from your app in development:
+To add it to your app, drag the **localpin** button to your bookmarks bar and click it on your app, or load the picker from your app in development:
 
 ```html
 <script src="http://localhost:3999/picker.js?t=<token from the setup page>" defer></script>
 ```
+
+A **Feedback** button appears in the corner. Press it, or `Alt+Shift+F`, and elements highlight as you hover, labelled with their component and size. Then:
+
+| Key | While picking |
+|---|---|
+| Click | Pick the element and write your note |
+| `↑` / `↓` | Step out to the element around it, or back in |
+| `⇧` Click | Add an element, to say something about several at once |
+| Drag | Pick an area; the note names what is inside it |
+| `Enter` | Write the note for what is highlighted |
+| `Esc` | Stop |
+
+Press **Send**, or `Ctrl+Enter` (`⌘↵` on a Mac). While the agent works on it, a dashed line moves round what you picked.
 
 ## In your agent's session
 
@@ -38,15 +45,28 @@ Each note arrives as one line: what you said, which element, and on which page.
 [localpin #0a507a] "Make this the primary button" on TodayWorkspace > PageContainer > Button <button> "New appointment" at http://localhost:3000/schedule · selector: …
 ```
 
+A note about several elements lists each one, and an area note gives the area and what is inside it. When the person answers a reply on the page, the answer arrives the same way, under the note's id:
+
+```text
+[localpin #0a507a] not quite: "It still wraps at 1024 px"
+[localpin #0a507a] answered: "Two cards a row"
+[localpin #0a507a] fixed: the person confirmed it is done
+```
+
 In Claude Code, ask Claude to run `npx localpin watch` with its Monitor tool. Each line then wakes the session as a notification. Other agents can run it as a background command and read its output.
 
-To answer a note, which shows a toast on the page and turns its pin into a tick:
+To answer a note:
 
 ```sh
 npx localpin reply 0a507a "Done: it's the primary button now."
 ```
 
-To keep the note open, add `--open`. The other commands:
+The reply shows on the page as a card from "Agent", with the note it answers; a click on the note scrolls to the element. The pin turns into a tick, and the person can press **Fixed**, which clears the tick, or **Not quite** and say what's still wrong. Words in backticks show as code, and file names it mentions show as chips.
+
+- `--ask` asks a question instead. The pin shows a `?` and the card has a box for the answer.
+- `--open` sends an update while the work goes on. The dashed line keeps moving.
+
+The other commands:
 
 ```sh
 npx localpin list          # recent notes, with ✓ for answered ones
@@ -58,11 +78,11 @@ npx localpin show 0a507a   # everything a note carries, as JSON
 Each note includes:
 
 - your comment, the page URL and its title;
-- the element's tag, its visible text and label, and a CSS selector;
+- the element's tag, its visible text and label, and a CSS selector, for each element picked (up to 20), and the area if you dragged one;
 - its position and the viewport size;
 - in React development builds, the chain of components it sits in, for example `SchedulePage > TodayWorkspace > Button`, with framework layers left out. On React 18 and earlier it also includes the source file and line.
 
-Notes go to `.localpin/inbox.jsonl` and replies to `.localpin/replies.jsonl`. The folder ignores itself in git. Use `--dir` to keep them elsewhere.
+Notes, and the person's answers to replies, go to `.localpin/inbox.jsonl`, and replies to `.localpin/replies.jsonl`. The folder ignores itself in git. Use `--dir` to keep them elsewhere.
 
 ## Options
 

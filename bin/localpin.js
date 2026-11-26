@@ -8,9 +8,12 @@ const HELP = `localpin: point at any element of your local app, leave a note, an
 
 Usage
   npx localpin [start]          Start the server (port 3999) and print the setup page
-  npx localpin watch            Print each new note as it arrives (run this in your agent's session)
-  npx localpin reply <id> <message...> [--open]
-                                Answer a note; the page shows it and marks the pin done (--open keeps it open)
+  npx localpin watch            Print each new note, and each answer to a reply, as it arrives
+                                (run this in your agent's session)
+  npx localpin reply <id> <message...> [--ask | --open]
+                                Answer a note on the page. Plain: it's done, and the person can say
+                                Fixed or Not quite. --ask: a question they answer on the page.
+                                --open: an update while the work goes on
   npx localpin list             The latest notes and whether they have a reply
   npx localpin show <id>        Everything a note carries, as JSON
 
@@ -22,7 +25,7 @@ Options
 `;
 
 function parse(argv) {
-  const options = { port: 3999, host: "127.0.0.1", dir: ".localpin", allowOrigins: [], open: false };
+  const options = { port: 3999, host: "127.0.0.1", dir: ".localpin", allowOrigins: [], open: false, ask: false };
   const positional = [];
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -31,6 +34,7 @@ function parse(argv) {
     else if (arg === "--dir") options.dir = argv[++i];
     else if (arg === "--allow-origin") options.allowOrigins.push(argv[++i]);
     else if (arg === "--open") options.open = true;
+    else if (arg === "--ask") options.ask = true;
     else if (arg === "-h" || arg === "--help") positional.unshift("help");
     else positional.push(arg);
   }
@@ -95,18 +99,19 @@ async function reply(options, args) {
   const [id, ...words] = args;
   const message = words.join(" ").trim();
   if (!id || !message) {
-    process.stderr.write("Usage: npx localpin reply <id> <message...>\n");
+    process.stderr.write("Usage: npx localpin reply <id> <message...> [--ask | --open]\n");
     process.exit(2);
   }
   const store = storeAt(options.dir);
-  const done = !options.open;
+  const kind = options.ask ? "ask" : options.open ? "update" : "done";
+  const done = kind === "done";
   if (existsSync(store.serverFile)) {
     const running = JSON.parse(readFileSync(store.serverFile, "utf8"));
     try {
       const response = await fetch(`http://127.0.0.1:${running.port}/reply`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-localpin-token": running.token },
-        body: JSON.stringify({ id, message, done }),
+        body: JSON.stringify({ id, message, kind }),
       });
       if (response.ok) {
         const { delivered } = await response.json();
@@ -117,14 +122,16 @@ async function reply(options, args) {
       // Not running after all: keep the reply in the file below.
     }
   }
-  appendLine(store.replies, { id, message, done, at: new Date().toISOString() });
+  appendLine(store.replies, { id, message, kind, done, at: new Date().toISOString() });
   process.stdout.write(`localpin isn't running, so the reply to #${id} is saved but not shown on a page.\n`);
 }
 
 function list(options) {
   const store = storeAt(options.dir);
   const replies = readLines(store.replies);
-  const notes = readLines(store.inbox).slice(-20);
+  const notes = readLines(store.inbox)
+    .filter((entry) => entry.type !== "answer")
+    .slice(-20);
   if (notes.length === 0) {
     process.stdout.write("No notes yet.\n");
     return;
@@ -136,7 +143,7 @@ function list(options) {
 }
 
 function show(options, args) {
-  const note = readLines(storeAt(options.dir).inbox).find((n) => n.id === args[0]);
+  const note = readLines(storeAt(options.dir).inbox).find((n) => n.type !== "answer" && n.id === args[0]);
   if (!note) {
     process.stderr.write(`No note #${args[0]}.\n`);
     process.exit(1);

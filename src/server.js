@@ -43,31 +43,59 @@ function readBody(req) {
 
 const clip = (value, max) => (typeof value === "string" ? value.slice(0, max) : undefined);
 
-/** Keeps only the fields a note may carry, each cut to a sane length. */
+const MAX_ELEMENTS = 20;
+
+const cleanRect = (rect) =>
+  rect && typeof rect === "object"
+    ? Object.fromEntries(
+        ["x", "y", "width", "height"].map((key) => [key, Number.isFinite(rect[key]) ? Math.round(rect[key]) : 0]),
+      )
+    : undefined;
+
+function cleanElement(raw) {
+  const element = raw && typeof raw === "object" ? raw : {};
+  return {
+    selector: clip(element.selector, 1000),
+    tag: clip(element.tag, 40),
+    text: clip(element.text, 500),
+    label: clip(element.label, 300),
+    role: clip(element.role, 60),
+    components: Array.isArray(element.components)
+      ? element.components.slice(0, 12).map((name) => clip(String(name), 120))
+      : [],
+    source: clip(element.source, 500),
+    html: clip(element.html, 1200),
+    rect: cleanRect(element.rect),
+  };
+}
+
+/**
+ * Keeps only the fields a note may carry, each cut to a sane length. A note is about one element,
+ * several picked together, or an area dragged out; `element` is always the first, so a reader that
+ * knows only one still has it.
+ */
 export function cleanNote(raw) {
-  const element = raw && typeof raw.element === "object" && raw.element ? raw.element : {};
   const comment = clip(raw?.comment, 4000)?.trim();
   if (!comment) return undefined;
+  const many = Array.isArray(raw.elements) ? raw.elements.slice(0, MAX_ELEMENTS).map(cleanElement) : [];
+  const elements = many.length > 0 ? many : [cleanElement(raw.element)];
+  const area = cleanRect(raw.area);
   return {
     comment,
     url: clip(raw.url, 2000),
     title: clip(raw.title, 300),
-    element: {
-      selector: clip(element.selector, 1000),
-      tag: clip(element.tag, 40),
-      text: clip(element.text, 500),
-      label: clip(element.label, 300),
-      role: clip(element.role, 60),
-      components: Array.isArray(element.components)
-        ? element.components.slice(0, 12).map((name) => clip(String(name), 120))
-        : [],
-      source: clip(element.source, 500),
-      html: clip(element.html, 1200),
-      rect: element.rect && typeof element.rect === "object" ? element.rect : undefined,
-    },
+    element: elements[0],
+    ...(elements.length > 1 ? { elements } : {}),
+    ...(area ? { area } : {}),
     viewport: raw.viewport && typeof raw.viewport === "object" ? raw.viewport : undefined,
   };
 }
+
+/** How the person answered a reply on the page: it's fixed, it's not quite, or their answer to a question. */
+export const ANSWER_KINDS = new Set(["fixed", "not-quite", "answer"]);
+
+/** What a reply is: work done, a question back to the person, or an update with the work still going. */
+export const REPLY_KINDS = new Set(["done", "ask", "update"]);
 
 /**
  * Starts the server: the picker script, the setup page, notes in, and replies out to every open
@@ -137,6 +165,30 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
       });
       return;
     }
+    if (req.method === "POST" && url.pathname === "/answer") {
+      // The person's answer to a reply: it goes to the agent the same way a note does.
+      if (!tokenOk || !cors["access-control-allow-origin"]) {
+        res.writeHead(403, cors).end(JSON.stringify({ error: "not allowed" }));
+        return;
+      }
+      let body;
+      try {
+        body = JSON.parse(await readBody(req));
+      } catch {
+        res.writeHead(400, cors).end(JSON.stringify({ error: "bad body" }));
+        return;
+      }
+      const note = clip(body?.id, 40);
+      const kind = ANSWER_KINDS.has(body?.kind) ? body.kind : undefined;
+      const text = clip(body?.text, 4000)?.trim();
+      if (!note || !kind || (kind !== "fixed" && !text)) {
+        res.writeHead(400, cors).end(JSON.stringify({ error: "id, kind and, unless it's fixed, text are required" }));
+        return;
+      }
+      appendLine(store.inbox, { type: "answer", note, kind, ...(text ? { text } : {}), at: new Date().toISOString() });
+      res.writeHead(201, { ...cors, "content-type": "application/json" }).end(JSON.stringify({ ok: true }));
+      return;
+    }
     if (req.method === "POST" && (url.pathname === "/feedback" || url.pathname === "/reply")) {
       // Notes come from local pages; replies come from the CLI, which sends no Origin.
       const fromPage = url.pathname === "/feedback";
@@ -168,7 +220,9 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
         res.writeHead(400).end(JSON.stringify({ error: "id and message are required" }));
         return;
       }
-      const reply = { id, message, done: body.done !== false, at: new Date().toISOString() };
+      // An older CLI sends done: false for a reply that leaves the note open; that is an update.
+      const kind = REPLY_KINDS.has(body.kind) ? body.kind : body.done === false ? "update" : "done";
+      const reply = { id, message, kind, done: kind === "done", at: new Date().toISOString() };
       appendLine(store.replies, reply);
       for (const listener of listeners) listener.write(`data: ${JSON.stringify(reply)}\n\n`);
       res.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, delivered: listeners.size }));
@@ -181,13 +235,16 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
         return;
       }
       const replies = readLines(store.replies);
-      const notes = readLines(store.inbox).slice(-50).map((note) => ({
+      const notes = readLines(store.inbox)
+        .filter((entry) => entry.type !== "answer")
+        .slice(-50)
+        .map((note) => ({
         id: note.id,
         url: note.url,
         selector: note.element?.selector,
         comment: note.comment,
         replies: replies.filter((reply) => reply.id === note.id),
-      }));
+        }));
       res.writeHead(200, { ...cors, "content-type": "application/json" }).end(JSON.stringify(notes));
       return;
     }
@@ -211,28 +268,111 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
   });
 }
 
+const escapeHtml = (value) =>
+  value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** The setup page: add localpin to the app, tell the agent, and press Feedback. */
 function setupPage(self, token) {
   const script = `${self}/picker.js?t=${token}`;
   const bookmarklet = `javascript:(()=>{if(window.__localpin)return window.__localpin.toggle();const s=document.createElement('script');s.src='${script}';document.documentElement.appendChild(s)})()`;
+  const tag = `<script src="${script}" defer></script>`;
+  const prompt =
+    "Run `npx localpin watch` in the background and monitor it, treat each note it prints as feedback from me on my app. " +
+    'Make each change, then answer me on the page with `npx localpin reply <id> "what you did"`.';
+  const copy = (label, value) =>
+    `<button type="button" class="copy" data-copy="${escapeHtml(value)}" aria-label="${label}">${COPY_ICON}<span>Copy</span></button>`;
+  const code = (text) => escapeHtml(text).replace(/`([^`]+)`/g, "<code>$1</code>");
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>localpin</title>
 <style>
-:root{color-scheme:light dark;--bg:#fff;--fg:#14171a;--muted:#5b6670;--line:#e3e7eb;--accent:#1b7fc4}
-@media (prefers-color-scheme:dark){:root{--bg:#121518;--fg:#eef1f4;--muted:#a3adb7;--line:#2a3036;--accent:#5fb4ec}}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,sans-serif}
+:root{color-scheme:light dark;--bg:#fff;--card:#fff;--fg:#14171a;--muted:#5b6670;--well:#f5f5f7;--seg:#eeeef0;--line:rgba(0,0,0,.12);--accent:#1b7fc4;--key:#fff;--fab:#14171a}
+@media (prefers-color-scheme:dark){:root{--bg:#121518;--card:#1a1e22;--fg:#eef1f4;--muted:#a3adb7;--well:#23282d;--seg:#23282d;--line:rgba(255,255,255,.12);--accent:#5fb4ec;--key:#2c3238;--fab:#eef1f4}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:640px;margin:0 auto;padding:40px 16px}
 h1{font-size:22px;margin:0 0 4px}p{color:var(--muted);margin:0 0 16px}
-ol{padding-left:20px}li{margin:0 0 18px}
-a.pin{display:inline-block;padding:8px 14px;border-radius:9999px;background:var(--accent);color:#fff;text-decoration:none;font-weight:600}
-code,pre{font:13px/1.5 ui-monospace,monospace}pre{padding:12px;border:1px solid var(--line);border-radius:10px;overflow:auto;white-space:pre-wrap;word-break:break-all}
+ol{padding-left:20px;margin:0 0 18px}li{margin:0 0 18px}
+.card{display:grid;gap:12px;padding:16px;border-radius:14px;background:var(--card);box-shadow:0 0 0 .5px var(--line),0 4px 16px rgba(0,0,0,.05)}
+.card strong{font-size:16px;font-weight:600}
+.head{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.seg{margin-left:auto;display:inline-flex;padding:2px;border-radius:9px;background:var(--seg)}
+.seg button{height:26px;padding:0 12px;border:0;border-radius:7px;background:transparent;color:var(--muted);font:500 12px system-ui,sans-serif;cursor:pointer}
+.seg button[aria-checked=true]{background:var(--card);color:var(--fg);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.drag{display:flex;flex-wrap:wrap;align-items:center;gap:16px}
+a.pin{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 16px;border-radius:9999px;background:var(--accent);color:#fff;font-size:14px;font-weight:600;text-decoration:none;cursor:grab;box-shadow:0 4px 14px rgba(27,127,196,.35)}
+.hint{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+.small{font-size:13px;color:var(--muted)}
+.well{display:flex;align-items:flex-start;gap:8px;padding:10px 6px 10px 12px;border-radius:10px;background:var(--well)}
+.well>code,.well>.prompt{flex:1;min-width:0}
+.well>code{font:13px/1.5 ui-monospace,monospace;word-break:break-all;padding-top:3px}
+.prompt{margin:0;font-size:14px;line-height:1.5;color:var(--fg)}
+.prompt code{font:13px ui-monospace,monospace}
+.copy{flex:none;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:0;border-radius:7px;background:var(--key);color:var(--fg);font:500 12px system-ui,sans-serif;box-shadow:0 0 0 .5px var(--line),0 1px 1px rgba(0,0,0,.06);cursor:pointer}
+.feedback{display:flex;flex-wrap:wrap;align-items:center;gap:10px;font-size:13px;color:var(--muted)}
+.fab{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:9999px;background:var(--fab);color:var(--bg);font-size:13px;font-weight:600}
+kbd{display:inline-grid;place-items:center;height:22px;padding:0 6px;border-radius:5px;background:var(--key);color:var(--fg);box-shadow:0 0 0 .5px var(--line),0 1px 0 rgba(0,0,0,.14);font:600 11px system-ui,sans-serif}
+[hidden]{display:none!important}
+button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 </style></head><body><main>
 <h1>localpin is running</h1>
 <p>Point at any element of your local app, leave a note, and it lands in your agent's session.</p>
 <ol>
-<li>Drag this button to your bookmarks bar: <a class="pin" href="${bookmarklet.replace(/"/g, "&quot;")}">localpin</a><br>Open your app on localhost and click the bookmark. A Feedback button appears in the corner; press it, or Alt+Shift+F, then click any element.</li>
-<li>Or load it from your app in development:<pre>&lt;script src="${script}" defer&gt;&lt;/script&gt;</pre></li>
-<li>In your agent's session, watch for notes: <pre>npx localpin watch</pre></li>
+<li><div class="card">
+  <div class="head"><strong>Add it to your app</strong>
+    <div class="seg" role="radiogroup" aria-label="How">
+      <button type="button" role="radio" aria-checked="true" data-show="bookmark">Bookmark</button>
+      <button type="button" role="radio" aria-checked="false" data-show="script">Script tag</button>
+    </div>
+  </div>
+  <div data-panel="bookmark" class="card-body" style="display:grid;gap:12px">
+    <div class="drag"><a class="pin" href="${escapeHtml(bookmarklet)}">${PIN_ICON}localpin</a><span class="hint">${ARROW_ICON}Drag to your bookmarks bar</span></div>
+    <span class="small">Then open your app and click the bookmark.</span>
+  </div>
+  <div data-panel="script" style="display:grid;gap:12px" hidden>
+    <div class="well"><code>${escapeHtml(tag)}</code>${copy("Copy the script tag", tag)}</div>
+    <span class="small">Add it to your app's page in development only, then open your app.</span>
+  </div>
+</div></li>
+<li><div class="card">
+  <strong>Tell your agent</strong>
+  <div class="well"><code>npx localpin watch</code>${copy("Copy the command", "npx localpin watch")}</div>
+  <span class="small">Or paste this to your agent:</span>
+  <div class="well"><p class="prompt">${code(prompt)}</p>${copy("Copy the prompt", prompt.replace(/`/g, ""))}</div>
+</div></li>
+<li><div class="card">
+  <strong>Click Feedback</strong>
+  <div class="feedback"><span class="fab">${CURSOR_ICON}Feedback</span>appears in the corner. Click it, then any element. Or press <kbd id="keys">Alt+Shift+F</kbd></div>
+</div></li>
 </ol>
 <p>The token in these links changes each time localpin starts.</p>
-</main></body></html>`;
+</main>
+<script>
+for (const button of document.querySelectorAll("[data-show]")) {
+  button.addEventListener("click", () => {
+    for (const other of document.querySelectorAll("[data-show]")) other.setAttribute("aria-checked", String(other === button));
+    for (const panel of document.querySelectorAll("[data-panel]")) panel.hidden = panel.dataset.panel !== button.dataset.show;
+  });
 }
+for (const button of document.querySelectorAll("[data-copy]")) {
+  button.addEventListener("click", async () => {
+    const label = button.querySelector("span");
+    try {
+      await navigator.clipboard.writeText(button.dataset.copy);
+      label.textContent = "Copied";
+    } catch {
+      label.textContent = "Press Ctrl+C";
+    }
+    setTimeout(() => (label.textContent = "Copy"), 1600);
+  });
+}
+if (/Mac|iPhone|iPad/.test(navigator.platform)) document.getElementById("keys").textContent = "⌥⇧F";
+</script>
+</body></html>`;
+}
+
+const svg = (body, size = 16) =>
+  `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+const PIN_ICON = svg('<path d="M12 21s-6-5.7-6-11a6 6 0 0 1 12 0c0 5.3-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/>');
+const ARROW_ICON = svg('<path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/>', 18);
+const COPY_ICON = svg('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>', 13);
+const CURSOR_ICON = svg('<path d="M4 4l7 17 2.5-7.5L21 11z"/>', 14);
