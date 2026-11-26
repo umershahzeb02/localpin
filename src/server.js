@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { readFileSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +22,28 @@ export function isLocalOrigin(origin, extra = []) {
 }
 
 const shortId = () => randomBytes(3).toString("hex");
+const TOKEN_SHAPE = /^[0-9a-f]{32}$/;
+
+/**
+ * The project's token, kept in its notes folder (which git ignores), so a bookmark dragged once keeps
+ * working after a restart. A folder from before it was kept takes the last run's token.
+ */
+function keptToken(store) {
+  const read = (file, pick) => {
+    try {
+      const value = pick(readFileSync(file, "utf8"));
+      return TOKEN_SHAPE.test(value) ? value : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const token =
+    (existsSync(store.tokenFile) && read(store.tokenFile, (text) => text.trim())) ||
+    (existsSync(store.serverFile) && read(store.serverFile, (text) => JSON.parse(text).token)) ||
+    randomBytes(16).toString("hex");
+  writeFileSync(store.tokenFile, `${token}\n`, { mode: 0o600 });
+  return token;
+}
 
 function readBody(req) {
   return new Promise((resolveBody, reject) => {
@@ -103,7 +125,7 @@ export const REPLY_KINDS = new Set(["done", "ask", "update"]);
  */
 export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin", allowOrigins = [] } = {}) {
   const store = storeAt(dir);
-  const token = randomBytes(16).toString("hex");
+  const token = keptToken(store);
   const pickerSource = readFileSync(join(here, "picker.js"), "utf8");
   const listeners = new Set();
 
@@ -344,7 +366,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
   <div class="feedback"><span class="fab">${CURSOR_ICON}Feedback</span>appears in the corner. Click it, then any element. Or press <kbd id="keys">Alt+Shift+F</kbd></div>
 </div></li>
 </ol>
-<p>The token in these links changes each time localpin starts.</p>
+<p>These links stay the same each time localpin starts.</p>
 </main>
 <script>
 for (const button of document.querySelectorAll("[data-show]")) {

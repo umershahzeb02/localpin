@@ -16,6 +16,7 @@ export function storeAt(dir = ".localpin") {
     inbox: join(root, "inbox.jsonl"),
     replies: join(root, "replies.jsonl"),
     serverFile: join(root, "server.json"),
+    tokenFile: join(root, "token"),
   };
 }
 

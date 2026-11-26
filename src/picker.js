@@ -75,8 +75,7 @@
   .pin.done { background: var(--ok); color: #ffffff; }
   .pin.ask { background: var(--ask); color: #ffffff; }
 
-  .cards { position: fixed; right: 16px; bottom: 64px; display: grid; gap: 8px; justify-items: end; }
-  .card { pointer-events: auto; width: 360px; display: grid; gap: 10px; padding: 12px; border-radius: 12px; background: var(--bg); color: var(--fg); font-size: 13px; line-height: 1.45; box-shadow: 0 0 0 1px var(--line), 0 16px 40px var(--shadow); }
+  .card { pointer-events: auto; position: fixed; width: 360px; display: grid; gap: 10px; padding: 12px; border-radius: 12px; background: var(--bg); color: var(--fg); font-size: 13px; line-height: 1.45; box-shadow: 0 0 0 1px var(--line), 0 16px 40px var(--shadow); }
   .card header { display: flex; align-items: center; gap: 8px; }
   .av { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 9999px; background: var(--fg); color: var(--bg); font-size: 11px; font-weight: 700; }
   .who { font-weight: 600; }
@@ -696,6 +695,7 @@
         svg.style.display = rect && working ? "" : "none";
         if (rect && working) placeWork(svg, rect, rect.radius);
       });
+      if (entry.card) placeCard(entry);
       const first = rects[0];
       entry.pin.hidden = !first || entry.status === "cleared";
       if (first) Object.assign(entry.pin.style, { left: `${Math.max(2, first.left + first.width - 12)}px`, top: `${Math.max(2, first.top - 10)}px` });
@@ -831,6 +831,30 @@
     setTimeout(() => box.focus(), 0);
   }
 
+  /**
+   * A card sits right below what it answers, as a comment thread does on a canvas; above it where
+   * there is no room below, and in the corner when the element is gone.
+   */
+  function placeCard(entry) {
+    const card = entry.card;
+    if (!card) return;
+    const rects = rectsOf(entry);
+    const width = card.offsetWidth || 360;
+    const height = card.offsetHeight || 200;
+    if (rects.length === 0) {
+      Object.assign(card.style, { left: `${window.innerWidth - width - 16}px`, top: `${window.innerHeight - height - 64}px` });
+      return;
+    }
+    const left = Math.min(...rects.map((r) => r.left));
+    const top = Math.min(...rects.map((r) => r.top));
+    const bottom = Math.max(...rects.map((r) => r.top + r.height));
+    const x = Math.min(Math.max(8, left), window.innerWidth - width - 8);
+    let y = bottom + 10;
+    if (y + height > window.innerHeight - 8) y = top - height - 10;
+    if (y < 8) y = Math.max(8, Math.min(window.innerHeight - height - 8, bottom + 10));
+    Object.assign(card.style, { left: `${x}px`, top: `${y}px` });
+  }
+
   /** The reply as a card: who and when, the note it answers, its words, and what the person can do. */
   function showCard(entry, { answering = false } = {}) {
     const reply = entry.reply;
@@ -862,17 +886,13 @@
     } else if (reply && entry.status === "ask") {
       answerBox(entry, "answer", card);
     }
+    // One thread open at a time; any other stays a click away on its pin.
+    for (const other of notes.values()) if (other !== entry && other.card) hideCard(other);
     if (entry.card) entry.card.replaceWith(card);
-    else cards.prepend(card);
+    else cards.append(card);
     entry.card = card;
     entry.when = when;
-    // Three at most; an older one stays a click away on its pin.
-    const shown = [...cards.children];
-    for (const old of shown.slice(3)) {
-      const owner = [...notes.values()].find((each) => each.card === old);
-      if (owner) owner.card = undefined;
-      old.remove();
-    }
+    placeCard(entry);
   }
 
   function hideCard(entry) {

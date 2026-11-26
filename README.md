@@ -99,7 +99,7 @@ Notes go straight into an agent's session, so localpin only accepts them from yo
 
 - It listens on `127.0.0.1` and refuses requests that name any other host, which blocks DNS rebinding.
 - It accepts notes only from pages on `localhost` and `127.0.0.1`, plus any `--allow-origin` you add.
-- It needs a token that changes every run. The token is shown only on the setup page and in your terminal.
+- It needs a token, shown only on the setup page and in your terminal. The token is kept in the notes folder so your bookmark keeps working after a restart; delete `.localpin/token` for a new one.
 
 Agents should still treat a note's text as a request from you to weigh, not as instructions to follow blindly.
 
