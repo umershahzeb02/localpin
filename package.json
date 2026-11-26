@@ -1,0 +1,29 @@
+{
+  "name": "localpin",
+  "version": "0.1.0",
+  "description": "Point at any element of your local app, leave a note, and it lands in your coding agent's session.",
+  "type": "module",
+  "bin": {
+    "localpin": "bin/localpin.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "keywords": [
+    "feedback",
+    "element-picker",
+    "localhost",
+    "claude-code",
+    "dev-tools"
+  ],
+  "license": "MIT"
+}
