@@ -3,6 +3,14 @@
   "version": "0.1.0",
   "description": "Point at any element of your local app, leave a note, and it lands in your coding agent's session.",
   "author": "Shahzeb Umer",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/umershahzeb02/localpin.git"
+  },
+  "homepage": "https://github.com/umershahzeb02/localpin#readme",
+  "bugs": {
+    "url": "https://github.com/umershahzeb02/localpin/issues"
+  },
   "type": "module",
   "bin": {
     "localpin": "bin/localpin.js"
