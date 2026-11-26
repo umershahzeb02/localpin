@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
@@ -127,6 +127,8 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
   const store = storeAt(dir);
   const token = keptToken(store);
   const pickerSource = readFileSync(join(here, "picker.js"), "utf8");
+  // A page running an older picker sees a different version when it reconnects, and reloads it.
+  const version = createHash("sha256").update(pickerSource).digest("hex").slice(0, 12);
   const listeners = new Set();
 
   const server = createServer(async (req, res) => {
@@ -164,7 +166,12 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
       }
       res
         .writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" })
-        .end(pickerSource.replace("__LOCALPIN_SERVER__", self).replace("__LOCALPIN_TOKEN__", token));
+        .end(
+          pickerSource
+            .replace("__LOCALPIN_SERVER__", self)
+            .replace("__LOCALPIN_TOKEN__", token)
+            .replace("__LOCALPIN_VERSION__", version),
+        );
       return;
     }
     if (req.method === "GET" && url.pathname === "/events") {
@@ -178,7 +185,7 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
         "cache-control": "no-store",
         connection: "keep-alive",
       });
-      res.write(": connected\n\n");
+      res.write(`event: hello\ndata: ${JSON.stringify({ version })}\n\n`);
       listeners.add(res);
       const ping = setInterval(() => res.write(": ping\n\n"), 25_000);
       req.on("close", () => {
@@ -251,21 +258,28 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
       return;
     }
     if (req.method === "GET" && url.pathname === "/notes") {
-      // The page lists what it sent, with any replies, after a reload.
+      // After a reload, often the agent's own change reloading the app, the page puts back its pins
+      // and shows any reply that came while it was away: each note's elements, replies and answers.
       if (!tokenOk || (origin && !cors["access-control-allow-origin"])) {
         res.writeHead(403).end();
         return;
       }
       const replies = readLines(store.replies);
-      const notes = readLines(store.inbox)
+      const entries = readLines(store.inbox);
+      const answers = entries.filter((entry) => entry.type === "answer");
+      const notes = entries
         .filter((entry) => entry.type !== "answer")
         .slice(-50)
         .map((note) => ({
-        id: note.id,
-        url: note.url,
-        selector: note.element?.selector,
-        comment: note.comment,
-        replies: replies.filter((reply) => reply.id === note.id),
+          id: note.id,
+          at: note.at,
+          url: note.url,
+          selector: note.element?.selector,
+          selectors: (note.elements ?? [note.element ?? {}]).map((element) => element.selector).filter(Boolean),
+          area: note.area,
+          comment: note.comment,
+          replies: replies.filter((reply) => reply.id === note.id),
+          answers: answers.filter((answer) => answer.note === note.id).map(({ kind, text, at }) => ({ kind, text, at })),
         }));
       res.writeHead(200, { ...cors, "content-type": "application/json" }).end(JSON.stringify(notes));
       return;

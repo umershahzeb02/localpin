@@ -7,6 +7,7 @@
   }
   const SERVER = "__LOCALPIN_SERVER__";
   const TOKEN = "__LOCALPIN_TOKEN__";
+  const VERSION = "__LOCALPIN_VERSION__";
   const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
   const SEND_KEYS = MAC ? "⌘↵" : "Ctrl↵";
   const AREA_MIN = 6;
@@ -383,8 +384,12 @@
     for (const node of document.body.querySelectorAll("*")) {
       if (isOurs(node)) continue;
       const rect = node.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) continue;
-      if (rect.left >= area.left && rect.top >= area.top && rect.right <= area.left + area.width && rect.bottom <= area.top + area.height) inside.push(node);
+      // A 1px box is text kept for screen readers, not something on screen.
+      if (rect.width < 2 || rect.height < 2) continue;
+      if (rect.left < area.left || rect.top < area.top || rect.right > area.left + area.width || rect.bottom > area.top + area.height) continue;
+      // Hidden copies, such as a control kept for another screen size, are left out.
+      if (node.checkVisibility && !node.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+      inside.push(node);
     }
     const set = new Set(inside);
     let outer = inside.filter((node) => !set.has(node.parentElement));
@@ -599,6 +604,10 @@
       below = [];
       showCurrent();
     } else {
+      // Several, or an area: no single element stays highlighted under the note.
+      current = null;
+      hovered = null;
+      below = [];
       hl.hidden = true;
       startBox.hidden = true;
       tag.hidden = true;
@@ -708,8 +717,15 @@
   };
   window.addEventListener("scroll", schedule, { capture: true, passive: true });
   window.addEventListener("resize", schedule);
-  // The app re-renders and reflows under us; a slow tick keeps the boxes on their elements.
-  setInterval(() => notes.size && schedule(), 500);
+  // The app re-renders and reflows under us; a slow tick keeps the boxes on their elements, and
+  // finds the elements of notes put back after a reload once the app has drawn them.
+  const timers = [
+    setInterval(() => {
+      if (!notes.size) return;
+      resolveRestored();
+      schedule();
+    }, 500),
+  ];
 
   async function post(path, body) {
     const response = await fetch(`${SERVER}${path}`, {
@@ -739,7 +755,7 @@
         ...(pageArea ? { area: pageArea } : {}),
         viewport: { width: window.innerWidth, height: window.innerHeight },
       });
-      const entry = { id, n: notes.size + 1, comment, elements, area: pageArea, status: "working", reply: undefined, card: undefined };
+      const entry = { id, n: notes.size + 1, comment, elements, selectors: described.map((each) => each.selector), area: pageArea, status: "working", reply: undefined, card: undefined };
       entry.work = (pageArea ? [0] : elements).map(() => workBox());
       entry.pin = el("button", { type: "button", class: "pin", onclick: () => openCard(entry) });
       pinsLayer.append(entry.pin);
@@ -855,9 +871,29 @@
     Object.assign(card.style, { left: `${x}px`, top: `${y}px` });
   }
 
+  const SEEN_KEY = "localpin:seen";
+  const seenReplies = () => {
+    try {
+      return new Set(JSON.parse(sessionStorage.getItem(SEEN_KEY) ?? "[]"));
+    } catch {
+      return new Set();
+    }
+  };
+  const replyKey = (entry) => `${entry.id}@${entry.reply?.at}`;
+  function markSeen(entry) {
+    try {
+      const seen = seenReplies();
+      seen.add(replyKey(entry));
+      sessionStorage.setItem(SEEN_KEY, JSON.stringify([...seen].slice(-200)));
+    } catch {
+      // Storage refused: a reply may open again after a reload, which is harmless.
+    }
+  }
+
   /** The reply as a card: who and when, the note it answers, its words, and what the person can do. */
   function showCard(entry, { answering = false } = {}) {
     const reply = entry.reply;
+    if (reply) markSeen(entry);
     const card = el("article", { class: `card${answering ? " answering" : ""}`, "aria-label": `Reply to note ${entry.n}` });
     const when = el("span", { class: "when", text: reply ? ago(reply.received) : "" });
     const close = el("button", { type: "button", class: "x", "aria-label": "Close", onclick: () => (entry.status === "done" ? clearNote(entry) : hideCard(entry)) }, icon(CLOSE, 14, 2.2));
@@ -905,12 +941,143 @@
     else showCard(entry);
   }
 
-  setInterval(() => {
-    for (const entry of notes.values()) if (entry.card && entry.reply && entry.when) entry.when.textContent = ago(entry.reply.received);
-  }, 30_000);
+  timers.push(
+    setInterval(() => {
+      for (const entry of notes.values()) if (entry.card && entry.reply && entry.when) entry.when.textContent = ago(entry.reply.received);
+    }, 30_000),
+  );
+
+  const samePage = (url) => {
+    try {
+      const sent = new URL(url);
+      return sent.origin === location.origin && sent.pathname === location.pathname;
+    } catch {
+      return false;
+    }
+  };
+  /**
+   * Finds a note's elements again by their selectors: after a reload, once the app has drawn them,
+   * and whenever a re-render has replaced the ones it had.
+   */
+  function resolveRestored() {
+    for (const entry of notes.values()) {
+      if (!entry.selectors || entry.area || entry.elements.some((each) => each.isConnected)) continue;
+      entry.elements = entry.selectors.flatMap((selector) => {
+        try {
+          const found = document.querySelector(selector);
+          return found && !isOurs(found) ? [found] : [];
+        } catch {
+          return [];
+        }
+      });
+      if (entry.elements.length && entry.work.length !== entry.elements.length) {
+        for (const svg of entry.work) svg.remove();
+        entry.work = entry.elements.map(() => workBox());
+      }
+    }
+  }
+
+  /** Where a note stands from its replies and the person's answers, the latest of either deciding. */
+  function standing(note) {
+    const events = [
+      ...note.replies.map((reply) => ({ at: reply.at, reply })),
+      ...note.answers.map((answer) => ({ at: answer.at, answer })),
+    ].sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    const last = events.at(-1);
+    const reply = note.replies.at(-1);
+    if (!last) return { status: "working" };
+    if (last.answer) return last.answer.kind === "fixed" ? { status: "cleared" } : { status: "working", reply };
+    const kind = last.reply.kind ?? (last.reply.done === false ? "update" : "done");
+    return { status: kind === "ask" ? "ask" : kind === "update" ? "update" : "done", reply };
+  }
+
+  /**
+   * After a reload, often the agent's own change reloading the app, puts back this page's notes:
+   * their pins and lines, and the card of any reply not yet seen in this tab.
+   */
+  async function restore() {
+    let list;
+    try {
+      const response = await fetch(`${SERVER}/notes?t=${TOKEN}`);
+      if (!response.ok) return;
+      list = await response.json();
+    } catch {
+      return;
+    }
+    const seen = seenReplies();
+    for (const note of list) {
+      if (notes.has(note.id) || !samePage(note.url)) continue;
+      const { status, reply } = standing(note);
+      if (status === "cleared") continue;
+      const entry = {
+        id: note.id,
+        n: notes.size + 1,
+        comment: note.comment,
+        elements: [],
+        selectors: note.selectors?.length ? note.selectors : note.selector ? [note.selector] : [],
+        area: note.area,
+        status,
+        reply: reply ? { ...reply, received: Date.parse(reply.at) || Date.now() } : undefined,
+        card: undefined,
+        work: note.area ? [workBox()] : [],
+      };
+      entry.pin = el("button", { type: "button", class: "pin", onclick: () => openCard(entry) });
+      pinsLayer.append(entry.pin);
+      setPin(entry);
+      notes.set(note.id, entry);
+    }
+    resolveRestored();
+    placeAll();
+    // The newest reply not yet seen opens; the others wait on their pins, already counted as seen.
+    const unseen = [...notes.values()]
+      .filter((entry) => entry.reply && (entry.status === "done" || entry.status === "ask") && !seen.has(replyKey(entry)))
+      .sort((a, b) => String(a.reply.at).localeCompare(String(b.reply.at)));
+    for (const entry of unseen.slice(0, -1)) markSeen(entry);
+    if (unseen.length) showCard(unseen.at(-1));
+  }
+
+  // ---- Updating itself ------------------------------------------------------------------------
+
+  let events;
+  /**
+   * localpin restarted with a newer picker: once nothing is being written, this copy takes itself
+   * down and loads the new one, which puts the notes back.
+   */
+  function update(version) {
+    const busy =
+      picking || !pop.hidden || [...notes.values()].some((entry) => entry.card?.querySelector("textarea")?.value.trim());
+    if (busy) {
+      setTimeout(() => update(version), 2000);
+      return;
+    }
+    teardown();
+    const script = document.createElement("script");
+    script.src = `${SERVER}/picker.js?t=${TOKEN}&v=${version}`;
+    document.documentElement.appendChild(script);
+  }
+
+  function teardown() {
+    setPicking(false);
+    events?.close();
+    for (const timer of timers) clearInterval(timer);
+    document.removeEventListener("keydown", onDocumentKey, true);
+    document.removeEventListener("keyup", onKeyUp, true);
+    window.removeEventListener("scroll", schedule, { capture: true });
+    window.removeEventListener("resize", schedule);
+    host.remove();
+    delete window.__localpin;
+  }
 
   function listen() {
-    const events = new EventSource(`${SERVER}/events?t=${TOKEN}`);
+    events = new EventSource(`${SERVER}/events?t=${TOKEN}`);
+    events.addEventListener("hello", (event) => {
+      try {
+        const { version } = JSON.parse(event.data);
+        if (version && version !== VERSION) update(version);
+      } catch {
+        // An older server says nothing of its version.
+      }
+    });
     events.onmessage = (event) => {
       let reply;
       try {
@@ -943,21 +1110,19 @@
     if (event.key === "Escape") closeComposer();
     event.stopPropagation();
   });
-  document.addEventListener(
-    "keydown",
-    (event) => {
-      if (event.altKey && event.shiftKey && event.code === "KeyF") {
-        event.preventDefault();
-        if (!pop.hidden) closeComposer();
-        setPicking(!picking);
-        return;
-      }
-      onKey(event);
-    },
-    true,
-  );
+  function onDocumentKey(event) {
+    if (event.altKey && event.shiftKey && event.code === "KeyF") {
+      event.preventDefault();
+      if (!pop.hidden) closeComposer();
+      setPicking(!picking);
+      return;
+    }
+    onKey(event);
+  }
+  document.addEventListener("keydown", onDocumentKey, true);
   document.addEventListener("keyup", onKeyUp, true);
 
   listen();
+  restore();
   window.__localpin = { toggle: () => setPicking(!picking) };
 })();

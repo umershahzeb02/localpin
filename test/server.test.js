@@ -235,3 +235,44 @@ test("a restart keeps the token, so a bookmark dragged once keeps working", asyn
     await again.stop();
   }
 });
+
+test("an open page is told the picker's version, and the picker carries the same one", async () => {
+  const served = await call(`/picker.js?t=${running.token}`);
+  assert.ok(!served.body.includes("__LOCALPIN_VERSION__"));
+  const hello = await new Promise((resolve, reject) => {
+    const req = request({
+      host: "127.0.0.1",
+      port: running.port,
+      path: `/events?t=${running.token}`,
+      headers: { host: `localhost:${running.port}`, origin: "http://localhost:3000" },
+    });
+    req.on("response", (res) =>
+      res.once("data", (chunk) => {
+        req.destroy();
+        resolve(chunk.toString());
+      }),
+    );
+    req.on("error", reject);
+    req.end();
+  });
+  const { version } = JSON.parse(hello.match(/^event: hello\ndata: (.*)$/m)[1]);
+  assert.match(version, /^[0-9a-f]{12}$/);
+  assert.ok(served.body.includes(`"${version}"`));
+});
+
+test("a reloaded page gets each note's elements, replies and answers back", async () => {
+  const sent = await call("/feedback", {
+    method: "POST",
+    headers: pageHeaders(),
+    body: { comment: "Two of these", url: "http://localhost:3000/p", elements: [{ selector: "#a" }, { selector: "#b" }] },
+  });
+  const { id } = JSON.parse(sent.body);
+  await call("/reply", { method: "POST", headers: { "x-localpin-token": running.token }, body: { id, message: "Done" } });
+  await call("/answer", { method: "POST", headers: pageHeaders(), body: { id, kind: "not-quite", text: "Only one moved" } });
+  const listed = JSON.parse((await call(`/notes?t=${running.token}`, { headers: { origin: "http://localhost:3000" } })).body);
+  const mine = listed.find((note) => note.id === id);
+  assert.deepEqual(mine.selectors, ["#a", "#b"]);
+  assert.equal(mine.replies.at(-1).kind, "done");
+  assert.deepEqual(mine.answers.map((answer) => [answer.kind, answer.text]), [["not-quite", "Only one moved"]]);
+  assert.ok(!listed.some((entry) => entry.note), "answers are not listed as notes");
+});

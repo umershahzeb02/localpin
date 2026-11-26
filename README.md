@@ -31,6 +31,8 @@ A **Feedback** button appears in the corner. Press it, or `Alt+Shift+F`, and ele
 
 Press **Send**, or `Ctrl+Enter` (`⌘↵` on a Mac). While the agent works on it, a dashed line moves round what you picked.
 
+Notes survive a reload, which is often the agent's own change reloading your app: the pins come back, and a reply that arrived meanwhile opens once. When localpin restarts with a newer picker, an open page loads it by itself.
+
 ## In your agent's session
 
 Have the agent watch for notes:
