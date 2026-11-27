@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/umershahzeb02/localpin/main/assets/logo.svg" width="96" height="96" alt="localpin logo, a hand-drawn compass">
+
 # localpin
 
 Point at any element of your local app, leave a note, and it lands in your coding agent's session. The agent can answer, and the answer shows up on the page.
