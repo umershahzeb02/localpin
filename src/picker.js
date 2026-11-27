@@ -969,8 +969,7 @@
 
   function clearNote(entry) {
     entry.status = "cleared";
-    entry.card?.remove();
-    entry.card = undefined;
+    hideCard(entry);
     entry.pin.hidden = true;
     placeAll();
     for (const rect of rectsOf(entry)) flash(rect, rect.radius);
@@ -1070,6 +1069,23 @@
     }
   };
   const replyKey = (entry) => `${entry.id}@${entry.reply?.at}`;
+  // The card open in this tab, so a reload, or this picker swapping itself for a newer one, opens it again.
+  const OPEN_KEY = "localpin:open";
+  const remember = (id) => {
+    try {
+      if (id) sessionStorage.setItem(OPEN_KEY, id);
+      else sessionStorage.removeItem(OPEN_KEY);
+    } catch {
+      // Storage refused: the card stays closed after a reload, which is harmless.
+    }
+  };
+  const remembered = () => {
+    try {
+      return sessionStorage.getItem(OPEN_KEY);
+    } catch {
+      return null;
+    }
+  };
   function markSeen(entry) {
     try {
       const seen = seenReplies();
@@ -1143,11 +1159,13 @@
     entry.when = when;
     placeCard(entry);
     thread.scrollTop = thread.scrollHeight;
+    remember(entry.id);
   }
 
   function hideCard(entry) {
     entry.card?.remove();
     entry.card = undefined;
+    if (remembered() === entry.id) remember(undefined);
   }
 
   function openCard(entry) {
@@ -1257,7 +1275,10 @@
       .filter((entry) => entry.reply && (entry.status === "done" || entry.status === "ask") && !seen.has(replyKey(entry)))
       .sort((a, b) => String(a.reply.at).localeCompare(String(b.reply.at)));
     for (const entry of unseen.slice(0, -1)) markSeen(entry);
+    // A reply not yet seen is the news; otherwise the card that was open stays open.
+    const open = notes.get(remembered() ?? "");
     if (unseen.length) showCard(unseen.at(-1));
+    else if (open) showCard(open);
   }
 
   // ---- Updating itself ------------------------------------------------------------------------
