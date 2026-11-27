@@ -3,7 +3,8 @@ import { join, resolve } from "node:path";
 
 /**
  * Where a project's notes live: `inbox.jsonl` (notes from the page), `replies.jsonl` (answers
- * sent back) and `server.json` (the running server's port and token, so `reply` can reach it).
+ * sent back), `shots/` (screenshots notes carry) and `server.json` (the running server's port and
+ * token, so `reply` can reach it).
  */
 export function storeAt(dir = ".localpin") {
   const root = resolve(dir);
@@ -17,6 +18,7 @@ export function storeAt(dir = ".localpin") {
     replies: join(root, "replies.jsonl"),
     serverFile: join(root, "server.json"),
     tokenFile: join(root, "token"),
+    shots: join(root, "shots"),
   };
 }
 

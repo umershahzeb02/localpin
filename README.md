@@ -31,6 +31,16 @@ A **Feedback** button appears in the corner. Press it, or `Alt+Shift+F`, and ele
 
 Press **Send**, or `Ctrl+Enter` (`⌘↵` on a Mac). While the agent works on it, a dashed line moves round what you picked.
 
+### Screenshots
+
+After you drag out an area, a camera button sits just below it. Press it and the browser asks to share this tab; localpin then takes a screenshot of the area, without its own outlines, and puts it in your note with an × to remove it. Sharing stops as soon as the shot is taken, so the browser asks each time. It arrives with the note, as a PNG in `.localpin/shots/`, and the note's line gives its path so the agent can open it:
+
+```text
+[localpin #3fa1c2] "Round these corners" on the area 220 × 120 at 90,90 with … · screenshot: /home/you/app/.localpin/shots/91388ea8375da789.png (220 × 120)
+```
+
+The camera is offered on pages served from `localhost` or over https, where browsers allow a page to ask to share itself. Chrome and Edge offer this tab straight away; in Firefox and Safari, choose this tab in the list.
+
 Notes survive a reload, which is often the agent's own change reloading your app: the pins come back, and a reply that arrived meanwhile opens once. When localpin restarts with a newer picker, an open page loads it by itself.
 
 ## In your agent's session
@@ -81,10 +91,11 @@ Each note includes:
 
 - your comment, the page URL and its title;
 - the element's tag, its visible text and label, and a CSS selector, for each element picked (up to 20), and the area if you dragged one;
+- the area's screenshot, if you took one: a PNG, JPEG or WebP of at most 8 MB, kept in `.localpin/shots/`;
 - its position and the viewport size;
 - in React development builds, the chain of components it sits in, for example `SchedulePage > TodayWorkspace > Button`, with framework layers left out. On React 18 and earlier it also includes the source file and line.
 
-Notes, and the person's answers to replies, go to `.localpin/inbox.jsonl`, and replies to `.localpin/replies.jsonl`. The folder ignores itself in git. Use `--dir` to keep them elsewhere.
+Notes, and the person's answers to replies, go to `.localpin/inbox.jsonl`, replies to `.localpin/replies.jsonl`, and screenshots to `.localpin/shots/`. Screenshots never leave your machine. The folder ignores itself in git. Use `--dir` to keep them elsewhere.
 
 ## Options
 

@@ -33,5 +33,6 @@ export function lineFor(entry) {
       : elementWords(el) || el.selector || "the page";
   const area = note.area ? `the area ${note.area.width} × ${note.area.height} at ${note.area.x},${note.area.y} with ` : "";
   const selectors = elements.map((each) => each.selector ?? "?").join(" | ");
-  return `[localpin #${note.id}] "${note.comment.replace(/\s+/g, " ")}" on ${area}${where} at ${note.url ?? "?"}${el.source ? ` (${el.source})` : ""} · selector: ${selectors}`;
+  const shot = note.shot?.path ? ` · screenshot: ${note.shot.path} (${note.shot.width} × ${note.shot.height})` : "";
+  return `[localpin #${note.id}] "${note.comment.replace(/\s+/g, " ")}" on ${area}${where} at ${note.url ?? "?"}${el.source ? ` (${el.source})` : ""} · selector: ${selectors}${shot}`;
 }

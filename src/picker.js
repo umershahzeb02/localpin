@@ -67,6 +67,13 @@
   .primary:disabled, .fixed:disabled { opacity: 0.5; cursor: default; }
   .fixed { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--ok); color: #ffffff; font-size: 13px; font-weight: 600; }
 
+  .cam { pointer-events: auto; position: fixed; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 9999px; background: var(--bg); color: var(--fg); box-shadow: 0 0 0 1px var(--line), 0 6px 16px var(--shadow); }
+  .cam:hover { color: var(--accent); }
+  .cam[aria-busy="true"] { cursor: progress; opacity: 0.6; }
+  .shot { position: relative; justify-self: start; max-width: 100%; }
+  .shot canvas { display: block; max-width: 100%; max-height: 120px; border-radius: 8px; box-shadow: 0 0 0 1px var(--line); }
+  .shot .x { position: absolute; top: 4px; right: 4px; margin: 0; width: 22px; height: 22px; border-radius: 9999px; background: rgba(0, 0, 0, 0.62); color: #ffffff; }
+
   .work { position: fixed; overflow: visible; pointer-events: none; }
   .work rect { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; animation: march 0.7s linear infinite; }
   @keyframes march { to { stroke-dashoffset: -10; } }
@@ -99,6 +106,7 @@
 <div class="box hl" hidden></div>
 <div class="box start" hidden></div>
 <div class="box area" hidden></div>
+<button class="cam" type="button" hidden aria-label="Screenshot this area" title="Screenshot this area"></button>
 <div class="tag" hidden></div>
 <div class="bar" hidden>
   <span><kbd data-key="up">↑</kbd>Parent</span>
@@ -110,6 +118,7 @@
 <form class="pop" hidden>
   <div class="target"></div>
   <ol class="picked" hidden></ol>
+  <div class="shot" hidden></div>
   <textarea aria-label="Your note" placeholder="What should change here?"></textarea>
   <div class="row">
     <button class="ghost cancel" type="button">Cancel</button>
@@ -127,6 +136,8 @@
   const hl = $(".hl");
   const startBox = $(".start");
   const areaBox = $(".area");
+  const cam = $(".cam");
+  const shotBox = $(".pop .shot");
   const tag = $(".tag");
   const bar = $(".bar");
   const pop = $(".pop");
@@ -155,6 +166,7 @@
   const TICK = ["M5 12.5l4.5 4.5L19 7.5"];
   const CLOSE = ["M6 6l12 12M18 6L6 18"];
   const LOCATE = ["M12 5a7 7 0 1 0 0 14a7 7 0 1 0 0-14", "M12 2v3M12 19v3M2 12h3M19 12h3"];
+  const CAMERA = ["M4 8.5h3.2l1.8-2.5h6l1.8 2.5H20v10.5H4z", "M12 10.5a3.25 3.25 0 1 0 0 6.5a3.25 3.25 0 1 0 0-6.5"];
 
   const el = (name, props = {}, ...children) => {
     const node = document.createElement(name);
@@ -628,20 +640,152 @@
       });
       pickedList.hidden = false;
     }
-    const rect = area ? { ...area, right: area.left + area.width, bottom: area.top + area.height } : union(elements.map((each) => each.getBoundingClientRect()));
-    const width = 340;
+    composerRect = area ? { ...area, right: area.left + area.width, bottom: area.top + area.height } : union(elements.map((each) => each.getBoundingClientRect()));
+    removeShot();
     pop.hidden = false;
-    const height = pop.offsetHeight || 180;
-    const left = Math.min(Math.max(8, rect.left), window.innerWidth - width - 8);
-    const under = rect.top + rect.height + 10;
-    const top = under + height < window.innerHeight ? under : Math.max(8, rect.top - height - 10);
-    Object.assign(pop.style, { left: `${left}px`, top: `${top}px` });
+    placeComposer();
     note.value = "";
     note.focus();
   }
 
+  /** The note box below what it is about, or above where there's no room; an area's camera between. */
+  let composerRect = null;
+  function placeComposer() {
+    const rect = composerRect;
+    if (!rect) return;
+    const width = 340;
+    const height = pop.offsetHeight || 180;
+    const left = Math.min(Math.max(8, rect.left), window.innerWidth - width - 8);
+    // An area keeps a row under it for the camera, unless its screenshot is already taken.
+    const camera = composing?.area && CAN_SHOOT && !shot;
+    const under = rect.top + rect.height + (camera ? 50 : 10);
+    const above = rect.top - height - 10;
+    // Below where it fits, else above; where neither does, as low as the window lets it, so it
+    // covers the least of what it is about.
+    const top =
+      under + height < window.innerHeight
+        ? under
+        : above >= 8
+          ? above
+          : Math.max(8, Math.min(under, window.innerHeight - height - 8));
+    Object.assign(pop.style, { left: `${left}px`, top: `${top}px` });
+    cam.hidden = !camera;
+    if (camera) {
+      // Just below the area's bottom edge, at its right; inside its corner where the page ends first.
+      const below = rect.bottom + 8;
+      Object.assign(cam.style, {
+        left: `${Math.min(Math.max(8, rect.right - 32), window.innerWidth - 40)}px`,
+        top: `${below + 32 < window.innerHeight ? below : rect.bottom - 40}px`,
+      });
+    }
+  }
+
+  // ---- Screenshots -------------------------------------------------------------------------------
+
+  // The browser asks the person to share this tab, which only a page served over https or from
+  // localhost may ask; elsewhere the camera isn't offered.
+  const CAN_SHOOT = Boolean(navigator.mediaDevices?.getDisplayMedia) && window.isSecureContext;
+  const MAX_SHOT_WIDTH = 1600;
+  let shot = null; // { blob, width, height }
+
+  /** Where an area falls in a captured frame of this tab, kept inside it and at most MAX_SHOT_WIDTH wide. */
+  function cropOf(area, frame, viewport) {
+    const scale = frame.width / viewport.width;
+    const sx = Math.min(Math.max(0, Math.round(area.left * scale)), frame.width - 1);
+    const sy = Math.min(Math.max(0, Math.round(area.top * scale)), frame.height - 1);
+    const sw = Math.max(1, Math.min(frame.width - sx, Math.round(area.width * scale)));
+    const sh = Math.max(1, Math.min(frame.height - sy, Math.round(area.height * scale)));
+    const fit = Math.min(1, MAX_SHOT_WIDTH / sw);
+    return { sx, sy, sw, sh, width: Math.max(1, Math.round(sw * fit)), height: Math.max(1, Math.round(sh * fit)) };
+  }
+
+  const waitFor = (promise, ms) => Promise.race([promise, new Promise((done) => setTimeout(done, ms))]);
+
+  /**
+   * A frame of this tab with localpin's own marks out of it: hidden, two frames painted, then the
+   * next frame the capture brings, or after a moment where the page sends none because nothing moves.
+   */
+  async function cleanFrame(video) {
+    host.style.visibility = "hidden";
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    if (video.requestVideoFrameCallback) await waitFor(new Promise((done) => video.requestVideoFrameCallback(() => done())), 400);
+    else await new Promise((done) => setTimeout(done, 200));
+  }
+
+  /** The area as the person sees it, from a capture of this tab that stops as soon as it is taken. */
+  async function capture(area) {
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { displaySurface: "browser" },
+      audio: false,
+      preferCurrentTab: true,
+      selfBrowserSurface: "include",
+      surfaceSwitching: "exclude",
+      monitorTypeSurfaces: "exclude",
+    });
+    const [track] = stream.getVideoTracks();
+    try {
+      const surface = track?.getSettings().displaySurface;
+      if (surface && surface !== "browser") throw new Error("Share this tab, not a window or the screen.");
+      const video = document.createElement("video");
+      video.muted = true;
+      video.playsInline = true;
+      video.srcObject = stream;
+      await video.play();
+      await cleanFrame(video);
+      const crop = cropOf(area, { width: video.videoWidth, height: video.videoHeight }, { width: window.innerWidth, height: window.innerHeight });
+      const canvas = document.createElement("canvas");
+      canvas.width = crop.width;
+      canvas.height = crop.height;
+      canvas.getContext("2d").drawImage(video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, crop.width, crop.height);
+      const blob = await new Promise((done) => canvas.toBlob(done, "image/png"));
+      if (!blob) throw new Error("The screenshot couldn't be made.");
+      return { blob, canvas, width: crop.width, height: crop.height };
+    } finally {
+      host.style.visibility = "";
+      for (const each of stream.getTracks()) each.stop();
+    }
+  }
+
+  /** The screenshot in the note box, as drawn (a canvas, which the page's content rules can't block). */
+  function attachShot(taken) {
+    shot = taken;
+    taken.canvas.setAttribute("role", "img");
+    taken.canvas.setAttribute("aria-label", `Screenshot of the area, ${taken.width} × ${taken.height}`);
+    shotBox.replaceChildren(
+      taken.canvas,
+      el("button", { type: "button", class: "x", "aria-label": "Remove screenshot", title: "Remove screenshot", onclick: () => { removeShot(); placeComposer(); note.focus(); } }, icon(CLOSE, 14)),
+    );
+    shotBox.hidden = false;
+    placeComposer();
+    note.focus();
+  }
+
+  function removeShot() {
+    shot = null;
+    shotBox.replaceChildren();
+    shotBox.hidden = true;
+  }
+
+  async function shoot() {
+    const area = composing?.area;
+    if (!area || cam.getAttribute("aria-busy") === "true") return;
+    cam.setAttribute("aria-busy", "true");
+    try {
+      attachShot(await capture(area));
+    } catch (error) {
+      // Choosing not to share is a decision, not a fault: nothing more to say than that.
+      if (error?.name === "NotAllowedError") toast([[true, "No screenshot. "], [false, "Sharing this tab wasn't allowed."]]);
+      else toast([[true, "No screenshot. "], [false, error?.message ?? "It couldn't be taken."]]);
+    } finally {
+      cam.removeAttribute("aria-busy");
+    }
+  }
+
   function closeComposer() {
     pop.hidden = true;
+    cam.hidden = true;
+    removeShot();
+    composerRect = null;
     composing = null;
     current = null;
     hovered = null;
@@ -746,6 +890,16 @@
     try {
       const pageArea = area ? { x: area.left + window.scrollX, y: area.top + window.scrollY, width: area.width, height: area.height } : undefined;
       const described = elements.map(describe);
+      let taken;
+      if (shot) {
+        const response = await fetch(`${SERVER}/shot`, {
+          method: "POST",
+          headers: { "content-type": shot.blob.type || "image/png", "x-localpin-token": TOKEN },
+          body: shot.blob,
+        });
+        if (!response.ok) throw new Error(`screenshot ${response.status}`);
+        taken = { file: (await response.json()).shot, width: shot.width, height: shot.height };
+      }
       const { id } = await post("/feedback", {
         comment,
         url: location.href,
@@ -753,6 +907,7 @@
         element: described[0],
         ...(described.length > 1 ? { elements: described } : {}),
         ...(pageArea ? { area: pageArea } : {}),
+        ...(taken ? { shot: taken } : {}),
         viewport: { width: window.innerWidth, height: window.innerHeight },
       });
       const entry = { id, n: notes.size + 1, comment, elements, selectors: described.map((each) => each.selector), area: pageArea, status: "working", reply: undefined, card: undefined };
@@ -1105,6 +1260,8 @@
   });
   root.querySelector(".cancel").addEventListener("click", closeComposer);
   pop.addEventListener("submit", send);
+  cam.append(icon(CAMERA, 17));
+  cam.addEventListener("click", () => void shoot());
   note.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) send(event);
     if (event.key === "Escape") closeComposer();

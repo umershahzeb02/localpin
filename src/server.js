@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,23 +45,41 @@ function keptToken(store) {
   return token;
 }
 
-function readBody(req) {
+/** A request's bytes, refused past `max`. */
+function readBytes(req, max) {
   return new Promise((resolveBody, reject) => {
     let size = 0;
     const chunks = [];
+    let refused = false;
     req.on("data", (chunk) => {
+      if (refused) return;
       size += chunk.length;
-      if (size > MAX_BODY) {
-        reject(new Error("too large"));
-        req.destroy();
+      if (size > max) {
+        refused = true;
+        const error = new Error("too large");
+        error.tooLarge = true;
+        reject(error);
         return;
       }
       chunks.push(chunk);
     });
-    req.on("end", () => resolveBody(Buffer.concat(chunks).toString("utf8")));
+    req.on("end", () => resolveBody(Buffer.concat(chunks)));
     req.on("error", reject);
   });
 }
+
+const readBody = async (req) => (await readBytes(req, MAX_BODY)).toString("utf8");
+
+/** A screenshot is at most this large, which a full-width crop is well under. */
+const MAX_SHOT = 8 * 1024 * 1024;
+
+/** The images a screenshot may be, each known by its first bytes rather than what it says it is. */
+const SHOT_TYPES = {
+  "image/png": { ext: "png", is: (bytes) => bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) },
+  "image/jpeg": { ext: "jpg", is: (bytes) => bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff },
+  "image/webp": { ext: "webp", is: (bytes) => bytes.subarray(0, 4).toString("latin1") === "RIFF" && bytes.subarray(8, 12).toString("latin1") === "WEBP" },
+};
+const SHOT_FILE = /^[0-9a-f]{16}\.(?:png|jpg|webp)$/;
 
 const clip = (value, max) => (typeof value === "string" ? value.slice(0, max) : undefined);
 
@@ -102,6 +120,14 @@ export function cleanNote(raw) {
   const many = Array.isArray(raw.elements) ? raw.elements.slice(0, MAX_ELEMENTS).map(cleanElement) : [];
   const elements = many.length > 0 ? many : [cleanElement(raw.element)];
   const area = cleanRect(raw.area);
+  const shot =
+    raw.shot && typeof raw.shot === "object" && typeof raw.shot.file === "string" && SHOT_FILE.test(raw.shot.file)
+      ? {
+          file: raw.shot.file,
+          width: Number.isFinite(raw.shot.width) ? Math.round(raw.shot.width) : 0,
+          height: Number.isFinite(raw.shot.height) ? Math.round(raw.shot.height) : 0,
+        }
+      : undefined;
   return {
     comment,
     url: clip(raw.url, 2000),
@@ -109,6 +135,7 @@ export function cleanNote(raw) {
     element: elements[0],
     ...(elements.length > 1 ? { elements } : {}),
     ...(area ? { area } : {}),
+    ...(shot ? { shot } : {}),
     viewport: raw.viewport && typeof raw.viewport === "object" ? raw.viewport : undefined,
   };
 }
@@ -218,6 +245,30 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
       res.writeHead(201, { ...cors, "content-type": "application/json" }).end(JSON.stringify({ ok: true }));
       return;
     }
+    if (req.method === "POST" && url.pathname === "/shot") {
+      // A screenshot of an area, taken by the page, kept until its note is sent with its name.
+      if (!tokenOk || !cors["access-control-allow-origin"]) {
+        res.writeHead(403, cors).end(JSON.stringify({ error: "not allowed" }));
+        return;
+      }
+      const type = SHOT_TYPES[(req.headers["content-type"] ?? "").split(";")[0].trim()];
+      let bytes;
+      try {
+        bytes = await readBytes(req, MAX_SHOT);
+      } catch (error) {
+        res.writeHead(error.tooLarge ? 413 : 400, cors).end(JSON.stringify({ error: error.tooLarge ? "too large" : "bad body" }));
+        return;
+      }
+      if (!type || !type.is(bytes)) {
+        res.writeHead(415, cors).end(JSON.stringify({ error: "a PNG, JPEG or WebP image only" }));
+        return;
+      }
+      const file = `${randomBytes(8).toString("hex")}.${type.ext}`;
+      mkdirSync(store.shots, { recursive: true });
+      writeFileSync(join(store.shots, file), bytes);
+      res.writeHead(201, { ...cors, "content-type": "application/json" }).end(JSON.stringify({ shot: file }));
+      return;
+    }
     if (req.method === "POST" && (url.pathname === "/feedback" || url.pathname === "/reply")) {
       // Notes come from local pages; replies come from the CLI, which sends no Origin.
       const fromPage = url.pathname === "/feedback";
@@ -238,7 +289,15 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
           res.writeHead(400, cors).end(JSON.stringify({ error: "a comment is required" }));
           return;
         }
-        const saved = { id: shortId(), at: new Date().toISOString(), ...note };
+        // A screenshot the note names is kept only if it was taken here: the agent opens it by path.
+        const { shot, ...rest } = note;
+        const path = shot ? join(store.shots, shot.file) : undefined;
+        const saved = {
+          id: shortId(),
+          at: new Date().toISOString(),
+          ...rest,
+          ...(path && existsSync(path) ? { shot: { path, width: shot.width, height: shot.height } } : {}),
+        };
         appendLine(store.inbox, saved);
         res.writeHead(201, { ...cors, "content-type": "application/json" }).end(JSON.stringify({ id: saved.id }));
         return;

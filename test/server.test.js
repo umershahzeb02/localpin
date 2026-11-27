@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,7 +31,7 @@ function call(path, { method = "GET", headers = {}, body } = {}) {
       },
     );
     req.on("error", reject);
-    if (body !== undefined) req.write(typeof body === "string" ? body : JSON.stringify(body));
+    if (body !== undefined) req.write(Buffer.isBuffer(body) || typeof body === "string" ? body : JSON.stringify(body));
     req.end();
   });
 }
@@ -275,4 +275,48 @@ test("a reloaded page gets each note's elements, replies and answers back", asyn
   assert.equal(mine.replies.at(-1).kind, "done");
   assert.deepEqual(mine.answers.map((answer) => [answer.kind, answer.text]), [["not-quite", "Only one moved"]]);
   assert.ok(!listed.some((entry) => entry.note), "answers are not listed as notes");
+});
+
+// The smallest PNG there is: one transparent pixel.
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+  "base64",
+);
+const shotHeaders = (type = "image/png") => ({ origin: "http://localhost:3000", "content-type": type, "x-localpin-token": running.token });
+
+test("a screenshot from the page is kept beside the notes, and its note names the file for the agent", async () => {
+  const taken = await call("/shot", { method: "POST", headers: shotHeaders(), body: PNG });
+  assert.equal(taken.status, 201);
+  const { shot } = JSON.parse(taken.body);
+  assert.match(shot, /^[0-9a-f]{16}\.png$/);
+  assert.ok(existsSync(join(running.store.shots, shot)));
+  const sent = await call("/feedback", {
+    method: "POST",
+    headers: pageHeaders(),
+    body: { ...note, area: { x: 10, y: 20, width: 300, height: 120 }, shot: { file: shot, width: 600, height: 240 } },
+  });
+  const { id } = JSON.parse(sent.body);
+  const saved = readFileSync(running.store.inbox, "utf8").trim().split("\n").map((line) => JSON.parse(line)).find((entry) => entry.id === id);
+  assert.deepEqual(saved.shot, { path: join(running.store.shots, shot), width: 600, height: 240 });
+  assert.match(lineFor(saved), new RegExp(`· screenshot: ${join(running.store.shots, shot).replace(/[.]/g, "\\.")} \\(600 × 240\\)$`));
+});
+
+test("a screenshot is only an image, from a local page with the token, and not too large", async () => {
+  const send = (headers, body = PNG) => call("/shot", { method: "POST", headers, body });
+  assert.equal((await send({ ...shotHeaders(), "x-localpin-token": "nope" })).status, 403);
+  assert.equal((await send({ ...shotHeaders(), origin: "https://evil.example" })).status, 403);
+  assert.equal((await send(shotHeaders("text/plain"), Buffer.from("hello"))).status, 415);
+  // Said to be a PNG, but isn't one.
+  assert.equal((await send(shotHeaders(), Buffer.from("<script>alert(1)</script>"))).status, 415);
+  assert.equal((await send(shotHeaders(), Buffer.concat([PNG, Buffer.alloc(8 * 1024 * 1024)]))).status, 413);
+});
+
+test("a note naming a screenshot that isn't there keeps none, and can't name a file elsewhere", async () => {
+  for (const file of ["0123456789abcdef.png", "../../server.json", "token"]) {
+    const sent = await call("/feedback", { method: "POST", headers: pageHeaders(), body: { ...note, shot: { file, width: 1, height: 1 } } });
+    assert.equal(sent.status, 201);
+    const { id } = JSON.parse(sent.body);
+    const saved = readFileSync(running.store.inbox, "utf8").trim().split("\n").map((line) => JSON.parse(line)).find((entry) => entry.id === id);
+    assert.equal(saved.shot, undefined, file);
+  }
 });
