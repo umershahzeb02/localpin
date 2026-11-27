@@ -21,11 +21,13 @@ Options
   --port <n>          Port for the server (default 3999)
   --host <address>    Address to listen on (default 127.0.0.1)
   --dir <path>        Where notes are kept (default .localpin)
-  --allow-origin <url>  Also accept notes from this origin (local origins always are)
+  --local-only        Accept notes only from pages on localhost (and any --allow-origin);
+                      by default any site you open the picker on may send them
+  --allow-origin <url>  With --local-only, also accept notes from this origin
 `;
 
 function parse(argv) {
-  const options = { port: 3999, host: "127.0.0.1", dir: ".localpin", allowOrigins: [], open: false, ask: false };
+  const options = { port: 3999, host: "127.0.0.1", dir: ".localpin", allowOrigins: [], localOnly: false, open: false, ask: false };
   const positional = [];
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -33,6 +35,7 @@ function parse(argv) {
     else if (arg === "--host") options.host = argv[++i];
     else if (arg === "--dir") options.dir = argv[++i];
     else if (arg === "--allow-origin") options.allowOrigins.push(argv[++i]);
+    else if (arg === "--local-only") options.localOnly = true;
     else if (arg === "--open") options.open = true;
     else if (arg === "--ask") options.ask = true;
     else if (arg === "-h" || arg === "--help") positional.unshift("help");

@@ -3,24 +3,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isLocalOrigin, LOCAL_HOSTS } from "./origins.js";
 import { appendLine, readLines, storeAt } from "./store.js";
+
+export { isLocalOrigin };
 
 const here = dirname(fileURLToPath(import.meta.url));
 const MAX_BODY = 512 * 1024;
-const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
-
-/** Only pages served from this machine may send notes, so no website can talk to the session. */
-export function isLocalOrigin(origin, extra = []) {
-  if (!origin) return false;
-  if (extra.includes(origin)) return true;
-  try {
-    const url = new URL(origin);
-    return (url.protocol === "http:" || url.protocol === "https:") && LOCAL_HOSTS.has(url.hostname);
-  } catch {
-    return false;
-  }
-}
-
 const shortId = () => randomBytes(3).toString("hex");
 const TOKEN_SHAPE = /^[0-9a-f]{32}$/;
 
@@ -150,13 +139,32 @@ export const REPLY_KINDS = new Set(["done", "ask", "update"]);
  * Starts the server: the picker script, the setup page, notes in, and replies out to every open
  * page as server-sent events.
  */
-export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin", allowOrigins = [] } = {}) {
+export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin", allowOrigins = [], localOnly = false } = {}) {
   const store = storeAt(dir);
   const token = keptToken(store);
   const pickerSource = readFileSync(join(here, "picker.js"), "utf8");
   // A page running an older picker sees a different version when it reconnects, and reloads it.
   const version = createHash("sha256").update(pickerSource).digest("hex").slice(0, 12);
-  const listeners = new Set();
+  // Each open page's stream, by the site the page is on: a reply goes only to its note's site.
+  const listeners = new Map();
+  // Which site each note came from, so its replies, and its pins after a reload, go back there only.
+  const noteOrigins = new Map(
+    readLines(store.inbox)
+      .filter((entry) => entry.type !== "answer" && entry.id && entry.origin)
+      .map((entry) => [entry.id, entry.origin]),
+  );
+  /**
+   * Whether a page on `origin` may see what belongs to a note from `noteOrigin`: the same site, or,
+   * for a note from before notes named their site, any page on this machine.
+   */
+  const sameSite = (origin, noteOrigin) =>
+    noteOrigin ? origin === noteOrigin : isLocalOrigin(origin, allowOrigins);
+  /**
+   * Any website may send notes unless localpin runs with --local-only; an opaque origin, such as a
+   * sandboxed frame or a file, never may.
+   */
+  const originAllowed = (origin) =>
+    Boolean(origin) && origin !== "null" && (localOnly ? isLocalOrigin(origin, allowOrigins) : true);
 
   const server = createServer(async (req, res) => {
     const origin = req.headers.origin;
@@ -167,7 +175,7 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
       res.writeHead(403).end("localpin only answers on localhost");
       return;
     }
-    const cors = origin && isLocalOrigin(origin, allowOrigins)
+    const cors = originAllowed(origin)
       ? {
           "access-control-allow-origin": origin,
           "access-control-allow-headers": "content-type, x-localpin-token",
@@ -213,7 +221,7 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
         connection: "keep-alive",
       });
       res.write(`event: hello\ndata: ${JSON.stringify({ version })}\n\n`);
-      listeners.add(res);
+      listeners.set(res, origin);
       const ping = setInterval(() => res.write(": ping\n\n"), 25_000);
       req.on("close", () => {
         clearInterval(ping);
@@ -295,10 +303,12 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
         const saved = {
           id: shortId(),
           at: new Date().toISOString(),
+          ...(origin ? { origin } : {}),
           ...rest,
           ...(path && existsSync(path) ? { shot: { path, width: shot.width, height: shot.height } } : {}),
         };
         appendLine(store.inbox, saved);
+        if (origin) noteOrigins.set(saved.id, origin);
         res.writeHead(201, { ...cors, "content-type": "application/json" }).end(JSON.stringify({ id: saved.id }));
         return;
       }
@@ -312,8 +322,13 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
       const kind = REPLY_KINDS.has(body.kind) ? body.kind : body.done === false ? "update" : "done";
       const reply = { id, message, kind, done: kind === "done", at: new Date().toISOString() };
       appendLine(store.replies, reply);
-      for (const listener of listeners) listener.write(`data: ${JSON.stringify(reply)}\n\n`);
-      res.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, delivered: listeners.size }));
+      let delivered = 0;
+      for (const [listener, pageOrigin] of listeners) {
+        if (!sameSite(pageOrigin, noteOrigins.get(id))) continue;
+        listener.write(`data: ${JSON.stringify(reply)}\n\n`);
+        delivered += 1;
+      }
+      res.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, delivered }));
       return;
     }
     if (req.method === "GET" && url.pathname === "/notes") {
@@ -327,7 +342,7 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
       const entries = readLines(store.inbox);
       const answers = entries.filter((entry) => entry.type === "answer");
       const notes = entries
-        .filter((entry) => entry.type !== "answer")
+        .filter((entry) => entry.type !== "answer" && (!origin || sameSite(origin, entry.origin)))
         .slice(-50)
         .map((note) => ({
           id: note.id,
@@ -354,7 +369,7 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
       writeFileSync(store.serverFile, JSON.stringify({ port: actualPort, host, token, pid: process.pid }));
       const stop = () =>
         new Promise((done) => {
-          for (const listener of listeners) listener.end();
+          for (const listener of listeners.keys()) listener.end();
           rmSync(store.serverFile, { force: true });
           server.close(() => done());
         });

@@ -1,3 +1,5 @@
+import { isLocalOrigin } from "./origins.js";
+
 /** One element as a phrase: its components, its tag and what it says. */
 function elementWords(el) {
   return [
@@ -34,5 +36,7 @@ export function lineFor(entry) {
   const area = note.area ? `the area ${note.area.width} × ${note.area.height} at ${note.area.x},${note.area.y} with ` : "";
   const selectors = elements.map((each) => each.selector ?? "?").join(" | ");
   const shot = note.shot?.path ? ` · screenshot: ${note.shot.path} (${note.shot.width} × ${note.shot.height})` : "";
-  return `[localpin #${note.id}] "${note.comment.replace(/\s+/g, " ")}" on ${area}${where} at ${note.url ?? "?"}${el.source ? ` (${el.source})` : ""} · selector: ${selectors}${shot}`;
+  // A note from a site that isn't your own app says which, so the agent weighs it as from there.
+  const from = note.origin && !isLocalOrigin(note.origin) ? ` from ${note.origin}:` : "";
+  return `[localpin #${note.id}]${from} "${note.comment.replace(/\s+/g, " ")}" on ${area}${where} at ${note.url ?? "?"}${el.source ? ` (${el.source})` : ""} · selector: ${selectors}${shot}`;
 }

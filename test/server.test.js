@@ -61,15 +61,49 @@ test("a note from a local page with the token is saved and given an id", async (
   assert.equal(response.headers["access-control-allow-origin"], "http://localhost:3000");
 });
 
-test("a note from another website, or without the token, is refused", async () => {
+test("a note from any website with the token is taken, and says which site it came from", async () => {
   const fromSite = await call("/feedback", {
     method: "POST",
-    headers: { origin: "https://evil.example", "x-localpin-token": running.token },
+    headers: { origin: "https://shop.example", "content-type": "application/json", "x-localpin-token": running.token },
     body: note,
   });
-  assert.equal(fromSite.status, 403);
+  assert.equal(fromSite.status, 201);
+  assert.equal(fromSite.headers["access-control-allow-origin"], "https://shop.example");
+  const { id } = JSON.parse(fromSite.body);
+  const saved = readFileSync(running.store.inbox, "utf8").trim().split("\n").map((line) => JSON.parse(line)).find((entry) => entry.id === id);
+  assert.equal(saved.origin, "https://shop.example");
+  assert.match(lineFor(saved), new RegExp(`^\\[localpin #${id}\\] from https://shop\\.example: "Make this blue"`));
+  // A note from your own app says no site: it is yours.
+  const local = await call("/feedback", { method: "POST", headers: pageHeaders(), body: note });
+  const localNote = readFileSync(running.store.inbox, "utf8").trim().split("\n").map((line) => JSON.parse(line)).find((entry) => entry.id === JSON.parse(local.body).id);
+  assert.doesNotMatch(lineFor(localNote), / from http/);
   const noToken = await call("/feedback", { method: "POST", headers: { origin: "http://localhost:3000" }, body: note });
   assert.equal(noToken.status, 403);
+});
+
+test("with --local-only, only local pages and the origins allowed may send notes", async () => {
+  const strictDir = mkdtempSync(join(tmpdir(), "localpin-strict-"));
+  const strict = await startServer({ port: 0, dir: strictDir, localOnly: true, allowOrigins: ["https://staging.example"] });
+  const send = (origin) =>
+    new Promise((resolve, reject) => {
+      const req = request(
+        { host: "127.0.0.1", port: strict.port, path: "/feedback", method: "POST", headers: { host: `localhost:${strict.port}`, origin, "content-type": "application/json", "x-localpin-token": strict.token } },
+        (res) => {
+          res.resume();
+          res.on("end", () => resolve(res.statusCode));
+        },
+      );
+      req.on("error", reject);
+      req.end(JSON.stringify(note));
+    });
+  try {
+    assert.equal(await send("https://evil.example"), 403);
+    assert.equal(await send("https://staging.example"), 201);
+    assert.equal(await send("http://localhost:5173"), 201);
+  } finally {
+    await strict.stop();
+    rmSync(strictDir, { recursive: true, force: true });
+  }
 });
 
 test("a request naming another host is refused, so a rebound name can't reach it", async () => {
@@ -149,17 +183,18 @@ test("an answer from the page goes into the inbox under its note, for the agent'
   assert.equal(lineFor(lines.at(-2)), "[localpin #abc123] fixed: the person confirmed it is done");
 });
 
-test("an answer needs its words unless it says fixed, and only a local page with the token may send one", async () => {
+test("an answer needs its words unless it says fixed, and only a page with the token may send one", async () => {
   const empty = await call("/answer", { method: "POST", headers: pageHeaders(), body: { id: "abc123", kind: "answer" } });
   assert.equal(empty.status, 400);
   const unknown = await call("/answer", { method: "POST", headers: pageHeaders(), body: { id: "abc123", kind: "maybe", text: "x" } });
   assert.equal(unknown.status, 400);
-  const fromSite = await call("/answer", {
+  const noToken = await call("/answer", {
     method: "POST",
-    headers: { ...pageHeaders(), origin: "https://evil.example" },
+    headers: { ...pageHeaders(), "x-localpin-token": "nope" },
     body: { id: "abc123", kind: "fixed" },
   });
-  assert.equal(fromSite.status, 403);
+  assert.equal(noToken.status, 403);
+  // An answer comes from a page; a request naming none, as the CLI's do, isn't one.
   const fromCli = await call("/answer", {
     method: "POST",
     headers: { "content-type": "application/json", "x-localpin-token": running.token },
@@ -301,10 +336,11 @@ test("a screenshot from the page is kept beside the notes, and its note names th
   assert.match(lineFor(saved), new RegExp(`· screenshot: ${join(running.store.shots, shot).replace(/[.]/g, "\\.")} \\(600 × 240\\)$`));
 });
 
-test("a screenshot is only an image, from a local page with the token, and not too large", async () => {
+test("a screenshot is only an image, from a page with the token, and not too large", async () => {
   const send = (headers, body = PNG) => call("/shot", { method: "POST", headers, body });
   assert.equal((await send({ ...shotHeaders(), "x-localpin-token": "nope" })).status, 403);
-  assert.equal((await send({ ...shotHeaders(), origin: "https://evil.example" })).status, 403);
+  // A page must say where it is; a sandboxed frame or a file, which can't, may not send one.
+  assert.equal((await send({ ...shotHeaders(), origin: "null" })).status, 403);
   assert.equal((await send(shotHeaders("text/plain"), Buffer.from("hello"))).status, 415);
   // Said to be a PNG, but isn't one.
   assert.equal((await send(shotHeaders(), Buffer.from("<script>alert(1)</script>"))).status, 415);
@@ -319,4 +355,50 @@ test("a note naming a screenshot that isn't there keeps none, and can't name a f
     const saved = readFileSync(running.store.inbox, "utf8").trim().split("\n").map((line) => JSON.parse(line)).find((entry) => entry.id === id);
     assert.equal(saved.shot, undefined, file);
   }
+});
+
+/** An open page's event stream, from a page on this origin: the replies it is sent. */
+async function openPage(origin) {
+  const replies = [];
+  const { req, res } = await new Promise((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port: running.port, path: `/events?t=${running.token}`, headers: { host: `localhost:${running.port}`, origin } });
+    req.on("response", (res) => resolve({ req, res }));
+    req.on("error", reject);
+    req.end();
+  });
+  res.on("data", (chunk) => {
+    // The stream opens with the picker's version, which is no reply.
+    for (const line of chunk.toString().split("\n")) {
+      if (!line.startsWith("data:")) continue;
+      const data = JSON.parse(line.slice(5));
+      if (data.message !== undefined) replies.push(data);
+    }
+  });
+  return { replies, close: () => req.destroy() };
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
+
+test("a reply goes only to open pages of the site its note came from", async () => {
+  const shop = await openPage("https://shop.example");
+  const app = await openPage("http://localhost:3000");
+  try {
+    const fromShop = JSON.parse((await call("/feedback", { method: "POST", headers: { ...pageHeaders(), origin: "https://shop.example" }, body: note })).body).id;
+    const fromApp = JSON.parse((await call("/feedback", { method: "POST", headers: pageHeaders(), body: note })).body).id;
+    await call("/reply", { method: "POST", headers: { "x-localpin-token": running.token }, body: { id: fromShop, message: "Copied the card" } });
+    await call("/reply", { method: "POST", headers: { "x-localpin-token": running.token }, body: { id: fromApp, message: "Made it blue" } });
+    await settle();
+    assert.deepEqual(shop.replies.map((reply) => reply.message), ["Copied the card"]);
+    assert.deepEqual(app.replies.map((reply) => reply.message), ["Made it blue"]);
+  } finally {
+    shop.close();
+    app.close();
+  }
+});
+
+test("a reloaded page gets back only its own site's notes", async () => {
+  const fromShop = JSON.parse((await call("/feedback", { method: "POST", headers: { ...pageHeaders(), origin: "https://shop.example" }, body: { ...note, comment: "Shop only" } })).body).id;
+  const listed = (origin) => call(`/notes?t=${running.token}`, { headers: { origin } }).then((response) => JSON.parse(response.body).map((entry) => entry.id));
+  assert.ok((await listed("https://shop.example")).includes(fromShop));
+  assert.ok(!(await listed("http://localhost:3000")).includes(fromShop));
+  assert.ok(!(await listed("https://other.example")).includes(fromShop));
 });

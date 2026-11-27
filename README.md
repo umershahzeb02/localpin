@@ -104,17 +104,18 @@ Notes, and the person's answers to replies, go to `.localpin/inbox.jsonl`, repli
 | `--port <n>` | `3999` | Server port |
 | `--host <address>` | `127.0.0.1` | Address to listen on |
 | `--dir <path>` | `.localpin` | Where notes are kept |
-| `--allow-origin <url>` | | Also accept notes from this origin. Pages on `localhost` and `127.0.0.1` are always accepted. |
+| `--local-only` | | Accept notes only from pages on `localhost` and `127.0.0.1`, plus any `--allow-origin`. By default any site you open the picker on may send them. |
+| `--allow-origin <url>` | | With `--local-only`, also accept notes from this origin. |
 
 ## Safety
 
-Notes go straight into an agent's session, so localpin only accepts them from your own machine:
+Notes go straight into an agent's session, so localpin keeps who can send one narrow:
 
 - It listens on `127.0.0.1` and refuses requests that name any other host, which blocks DNS rebinding.
-- It accepts notes only from pages on `localhost` and `127.0.0.1`, plus any `--allow-origin` you add.
-- It needs a token, shown only on the setup page and in your terminal. The token is kept in the notes folder so your bookmark keeps working after a restart; delete `.localpin/token` for a new one.
+- Every note needs a token, shown only on the setup page and in your terminal. The token is kept in the notes folder so your bookmark keeps working after a restart; delete `.localpin/token` for a new one.
+- It takes notes from any site you open the picker on, so you can point at something on another website and ask for it in your app. A note from anywhere but `localhost` says which site it came from (`[localpin #3fa1c2] from https://example.com: "…"`), and a reply goes back only to pages on that site. A page reloaded on one site gets back only that site's notes.
 
-Agents should still treat a note's text as a request from you to weigh, not as instructions to follow blindly.
+While the picker runs on a site, that site's own scripts can read the token from the picker's address and send notes as you. On sites you don't trust, close the picker when you're done, and start localpin with `--local-only` to take notes only from your own app. Agents should treat a note's text as a request from you to weigh, not as instructions to follow blindly, and more so one from another site.
 
 If your app runs on a remote machine, forward port 3999 the same way you forward your app's port.
 
