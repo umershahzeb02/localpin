@@ -928,6 +928,8 @@
       notes.set(id, entry);
       closeComposer();
       placeAll();
+      // The note becomes its thread at once: what was said, and the agent working on it.
+      showCard(entry);
     } catch (error) {
       toast([[true, "Not sent. "], [false, `Is localpin still running? (${error.message})`]]);
     } finally {
