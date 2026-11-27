@@ -19,8 +19,8 @@
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `
 <style>
-  :host { --bg: #ffffff; --fg: #14171a; --muted: #5b6670; --line: #dfe4e8; --well: #f5f6f8; --accent: #1b7fc4; --accent-soft: rgba(27, 127, 196, 0.10); --accent-fg: #ffffff; --ok: #1f8a52; --ok-soft: rgba(31, 138, 82, 0.35); --ask: #b45f06; --bar: rgba(255, 255, 255, 0.72); --bar-fg: #6e6e73; --key: #ffffff; --key-fg: #1d1d1f; --chip: #f1f3f5; --shadow: rgba(0, 0, 0, 0.18); }
-  @media (prefers-color-scheme: dark) { :host { --bg: #1a1e22; --fg: #eef1f4; --muted: #a3adb7; --line: #323940; --well: #23282d; --accent: #5fb4ec; --accent-soft: rgba(95, 180, 236, 0.14); --accent-fg: #0d1a24; --ok: #5cc98e; --ok-soft: rgba(92, 201, 142, 0.4); --ask: #f0a04b; --bar: rgba(30, 34, 38, 0.72); --bar-fg: #a3adb7; --key: #2c3238; --key-fg: #eef1f4; --chip: #2a3036; --shadow: rgba(0, 0, 0, 0.45); } }
+  :host { --bg: #ffffff; --fg: #14171a; --muted: #5b6670; --line: #dfe4e8; --well: #f5f6f8; --accent: #1b7fc4; --accent-fg: #ffffff; --ok: #1f8a52; --ok-soft: rgba(31, 138, 82, 0.35); --ask: #b45f06; --bar: rgba(255, 255, 255, 0.72); --bar-fg: #6e6e73; --key: #ffffff; --key-fg: #1d1d1f; --chip: #f1f3f5; --shadow: rgba(0, 0, 0, 0.18); }
+  @media (prefers-color-scheme: dark) { :host { --bg: #1a1e22; --fg: #eef1f4; --muted: #a3adb7; --line: #323940; --well: #23282d; --accent: #5fb4ec; --accent-fg: #0d1a24; --ok: #5cc98e; --ok-soft: rgba(92, 201, 142, 0.4); --ask: #f0a04b; --bar: rgba(30, 34, 38, 0.72); --bar-fg: #a3adb7; --key: #2c3238; --key-fg: #eef1f4; --chip: #2a3036; --shadow: rgba(0, 0, 0, 0.45); } }
   * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", ui-sans-serif, system-ui, "Segoe UI", sans-serif; }
   button { cursor: pointer; }
   button:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -31,10 +31,10 @@
   .fab[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); }
 
   .box { position: fixed; pointer-events: none; }
-  .hl { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent); }
+  .hl { box-shadow: 0 0 0 2px var(--accent); }
   .start { border: 1.5px dashed var(--accent); opacity: 0.7; }
   .faint { box-shadow: 0 0 0 2px var(--accent); opacity: 0.45; }
-  .area { border: 2px dashed var(--accent); background: var(--accent-soft); border-radius: 6px; }
+  .area { border: 2px dashed var(--accent); border-radius: 6px; }
   .flash { box-shadow: 0 0 0 3px var(--ok-soft); animation: flash 1.4s ease-out forwards; }
   .flash.locate { box-shadow: 0 0 0 3px var(--accent); }
   @keyframes flash { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
@@ -75,7 +75,7 @@
   .shot .x { position: absolute; top: 4px; right: 4px; margin: 0; width: 22px; height: 22px; border-radius: 9999px; background: rgba(0, 0, 0, 0.62); color: #ffffff; }
 
   .work { position: fixed; overflow: visible; pointer-events: none; }
-  .work rect { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; animation: march 0.7s linear infinite; }
+  .work rect { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; animation: march 0.7s linear infinite; }
   @keyframes march { to { stroke-dashoffset: -10; } }
   @media (prefers-reduced-motion: reduce) { .work rect, .flash { animation: none; } }
 
