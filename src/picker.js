@@ -77,7 +77,7 @@
   .work { position: fixed; overflow: visible; pointer-events: none; }
   .work rect { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; animation: march 0.7s linear infinite; }
   @keyframes march { to { stroke-dashoffset: -10; } }
-  @media (prefers-reduced-motion: reduce) { .work rect, .flash { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .work rect, .flash, .dots i { animation: none; } .dots i { opacity: 0.6; } }
 
   .pin { pointer-events: auto; position: fixed; display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 5px; border: 2px solid var(--bg); border-radius: 9999px; background: var(--accent); color: var(--accent-fg); font-size: 11px; font-weight: 700; box-shadow: 0 2px 8px var(--shadow); }
   .pin.done { background: var(--ok); color: #ffffff; }
@@ -93,10 +93,20 @@
   .quote .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .msg { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .msg code { padding: 1px 4px; border-radius: 4px; background: var(--chip); }
-  .card.answering .msg { color: var(--muted); }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .chips code { display: inline-flex; align-items: center; height: 22px; padding: 0 6px; border-radius: 5px; background: var(--chip); color: var(--muted); }
   .card textarea { min-height: 56px; font-size: 13px; }
+  .thread { display: grid; gap: 10px; max-height: 300px; overflow-y: auto; overscroll-behavior: contain; }
+  .bubble { display: grid; gap: 4px; min-width: 0; }
+  .bubble .from { font-size: 11px; font-weight: 600; color: var(--muted); }
+  .bubble.you { justify-self: end; max-width: 88%; padding: 7px 10px; border-radius: 10px; background: var(--well); }
+  .bubble.you .from { justify-self: end; }
+  .typing { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+  .dots { display: inline-flex; align-items: center; gap: 3px; height: 14px; }
+  .dots i { width: 6px; height: 6px; border-radius: 9999px; background: var(--accent); animation: dot 1.2s ease-in-out infinite; }
+  .dots i:nth-child(2) { animation-delay: 0.15s; }
+  .dots i:nth-child(3) { animation-delay: 0.3s; }
+  @keyframes dot { 0%, 80%, 100% { opacity: 0.3; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
 
   .toasts { position: fixed; right: 16px; bottom: 64px; display: grid; gap: 8px; justify-items: end; }
   .toast { pointer-events: auto; max-width: 360px; padding: 10px 12px; border-radius: 10px; background: var(--bg); color: var(--fg); font-size: 13px; line-height: 1.45; box-shadow: 0 0 0 1px var(--line), 0 10px 30px var(--shadow); }
@@ -910,7 +920,7 @@
         ...(taken ? { shot: taken } : {}),
         viewport: { width: window.innerWidth, height: window.innerHeight },
       });
-      const entry = { id, n: notes.size + 1, comment, elements, selectors: described.map((each) => each.selector), area: pageArea, status: "working", reply: undefined, card: undefined };
+      const entry = { id, n: notes.size + 1, comment, elements, selectors: described.map((each) => each.selector), area: pageArea, status: "working", reply: undefined, thread: [], draft: "", card: undefined };
       entry.work = (pageArea ? [0] : elements).map(() => workBox());
       entry.pin = el("button", { type: "button", class: "pin", onclick: () => openCard(entry) });
       pinsLayer.append(entry.pin);
@@ -964,12 +974,17 @@
     for (const rect of rectsOf(entry)) flash(rect, rect.radius);
   }
 
-  function backToWork(entry) {
+  /**
+   * The person answered: their words join the thread, the card stays open, and it shows the agent
+   * working, as the moving line round the element does, until the next reply comes into it.
+   */
+  function backToWork(entry, message) {
+    entry.thread.push(message);
+    entry.draft = "";
     entry.status = "working";
-    entry.card?.remove();
-    entry.card = undefined;
     setPin(entry);
     placeAll();
+    showCard(entry);
   }
 
   /** Closes the thread, as fixed or resolved: the agent hears which, and the pin and card go. */
@@ -987,6 +1002,9 @@
   function answerBox(entry, kind, card) {
     const prompt = { answer: "Your answer", reply: "Your reply", "not-quite": "What's still wrong" }[kind];
     const box = el("textarea", { "aria-label": prompt, placeholder: prompt });
+    // A reply arriving while the person writes re-draws the card; what they wrote stays.
+    box.value = entry.draft ?? "";
+    box.addEventListener("input", () => (entry.draft = box.value));
     const sendAnswer = el("button", { type: "button", class: "primary" }, document.createTextNode("Send"), el("kbd", { text: SEND_KEYS }));
     const submit = async () => {
       const text = box.value.trim();
@@ -994,7 +1012,7 @@
       sendAnswer.disabled = true;
       try {
         await post("/answer", { id: entry.id, kind, text });
-        backToWork(entry);
+        backToWork(entry, { from: "you", text, kind, at: new Date().toISOString() });
       } catch (error) {
         toast([[true, "Not sent. "], [false, `Is localpin still running? (${error.message})`]]);
         sendAnswer.disabled = false;
@@ -1072,8 +1090,31 @@
     if (entry.status === "done") badge.style.background = "var(--ok)";
     if (entry.status === "ask") badge.style.background = "var(--ask)";
     card.append(el("button", { type: "button", class: "quote", "aria-label": `Show note ${entry.n} on the page`, onclick: () => locate(entry) }, badge, el("span", { class: "text", text: entry.comment }), icon(LOCATE, 14)));
-    if (reply) card.append(...words(reply.message).filter(Boolean));
-    else card.append(el("p", { class: "msg", text: "Being worked on." }));
+    // The whole conversation: each reply and each of the person's answers, oldest first, then the
+    // agent at work where the next word is theirs.
+    const thread = el("div", { class: "thread" });
+    const messages = entry.thread?.length ? entry.thread : reply ? [{ from: "agent", text: reply.message }] : [];
+    for (const message of messages) {
+      const mine = message.from === "you";
+      thread.append(
+        el(
+          "div",
+          { class: `bubble ${mine ? "you" : "agent"}` },
+          el("span", { class: "from", text: mine ? "You" : "Agent" }),
+          ...(mine ? [el("p", { class: "msg", text: message.text })] : words(message.text).filter(Boolean)),
+        ),
+      );
+    }
+    if (entry.status === "working")
+      thread.append(
+        el(
+          "div",
+          { class: "typing", role: "status" },
+          el("span", { class: "dots", "aria-hidden": "true" }, el("i"), el("i"), el("i")),
+          el("span", { text: "Agent is working on it" }),
+        ),
+      );
+    card.append(thread);
     // Every reply can be answered and closed: work done is Fixed or Not quite; a question is answered
     // or let go; anything else, an update or an answer to the person's question, gets Reply or Resolve.
     const closing = (kind, label) => {
@@ -1099,6 +1140,7 @@
     entry.card = card;
     entry.when = when;
     placeCard(entry);
+    thread.scrollTop = thread.scrollHeight;
   }
 
   function hideCard(entry) {
@@ -1147,6 +1189,14 @@
     }
   }
 
+  /** A note's conversation, oldest first: the agent's replies and the person's answers that had words. */
+  function threadOf(note) {
+    return [
+      ...note.replies.map((reply) => ({ from: "agent", text: reply.message, kind: reply.kind, at: reply.at })),
+      ...note.answers.filter((answer) => answer.text).map((answer) => ({ from: "you", text: answer.text, kind: answer.kind, at: answer.at })),
+    ].sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  }
+
   /** Where a note stands from its replies and the person's answers, the latest of either deciding. */
   function standing(note) {
     const events = [
@@ -1188,6 +1238,8 @@
         area: note.area,
         status,
         reply: reply ? { ...reply, received: Date.parse(reply.at) || Date.now() } : undefined,
+        thread: threadOf(note),
+        draft: "",
         card: undefined,
         work: note.area ? [workBox()] : [],
       };
@@ -1259,6 +1311,7 @@
       if (!entry) return; // a note from another page or an earlier visit
       const kind = reply.kind ?? (reply.done === false ? "update" : "done");
       entry.reply = { ...reply, received: Date.now() };
+      entry.thread.push({ from: "agent", text: reply.message, kind, at: reply.at });
       entry.status = kind === "ask" ? "ask" : kind === "update" ? "update" : "done";
       setPin(entry);
       placeAll();
