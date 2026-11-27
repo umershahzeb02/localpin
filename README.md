@@ -2,9 +2,9 @@
 
 # localpin
 
-Point at any element of your local app, leave a note, and it lands in your coding agent's session. The agent can answer, and the answer shows up on the page.
+Point at any element of the app you're working on, leave a note, and it lands in your coding agent's session. The agent answers on the page, and you can go back and forth there until it's right.
 
-It works like comments on a design canvas, but on the app you're running on localhost. It has no dependencies and needs no change to your app.
+It works like comments on a design canvas, but on your running app, or on any other site when you want to show the agent something there. It has no dependencies and needs no change to your app.
 
 ## Start
 
@@ -20,7 +20,7 @@ To add it to your app, drag the **localpin** button to your bookmarks bar and cl
 <script src="http://localhost:3999/picker.js?t=<token from the setup page>" defer></script>
 ```
 
-A **Feedback** button appears in the corner. Press it, or `Alt+Shift+F`, and elements highlight as you hover, labelled with their component and size. Then:
+A **Feedback** button appears in the corner. Press it, or `Alt+Shift+F`, and elements are outlined as you hover, labelled with their component and size. Then:
 
 | Key | While picking |
 |---|---|
@@ -31,7 +31,7 @@ A **Feedback** button appears in the corner. Press it, or `Alt+Shift+F`, and ele
 | `Enter` | Write the note for what is highlighted |
 | `Esc` | Stop |
 
-Press **Send**, or `Ctrl+Enter` (`⌘↵` on a Mac). While the agent works on it, a dashed line moves round what you picked.
+Press **Send**, or `Ctrl+Enter` (`⌘↵` on a Mac). The note's card opens below what you picked and stays open as the conversation: it shows "Agent is working on it" while the agent works, and a dashed line moves round what you picked.
 
 ### Screenshots
 
@@ -43,7 +43,7 @@ After you drag out an area, a camera button sits just below it. Press it and the
 
 The camera is offered on pages served from `localhost` or over https, where browsers allow a page to ask to share itself. Chrome and Edge offer this tab straight away; in Firefox and Safari, choose this tab in the list.
 
-Notes survive a reload, which is often the agent's own change reloading your app: the pins come back, and a reply that arrived meanwhile opens once. When localpin restarts with a newer picker, an open page loads it by itself.
+Notes survive a reload, which is often the agent's own change reloading your app: the pins come back, a card you had open opens again with its conversation, and a reply that arrived meanwhile opens once. When localpin restarts with a newer picker, an open page loads it by itself.
 
 ## In your agent's session
 
@@ -77,7 +77,7 @@ To answer a note:
 npx localpin reply 0a507a "Done: it's the primary button now."
 ```
 
-The reply shows on the page as a card from "Agent", with the note it answers; a click on the note scrolls to the element. The pin turns into a tick, and the person can press **Fixed**, which clears the tick, or **Not quite** and say what's still wrong. Words in backticks show as code, and file names it mentions show as chips.
+The reply comes into the note's card as a message from "Agent"; a click on the note in the card scrolls to the element. The pin turns into a tick, and the person can press **Fixed**, which closes the thread, or **Not quite** and say what's still wrong. Their answer joins the thread, and the card shows the agent working again. Words in backticks show as code, and file names it mentions show as chips.
 
 - `--ask` asks a question instead. The pin shows a `?` and the card has a box for the answer, or **Resolve** to let it go.
 - `--open` sends an update while the work goes on, or an answer to the person's own question. The dashed line keeps moving, and the card has **Reply** and **Resolve**.

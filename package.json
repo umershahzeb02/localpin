@@ -1,7 +1,7 @@
 {
   "name": "localpin",
   "version": "0.2.0",
-  "description": "Point at any element of your local app, leave a note, and it lands in your coding agent's session.",
+  "description": "Point at any element of your app, or any site, leave a note, and it lands in your coding agent's session.",
   "author": "Shahzeb Umer",
   "repository": {
     "type": "git",

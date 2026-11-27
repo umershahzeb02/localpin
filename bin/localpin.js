@@ -4,7 +4,7 @@ import { appendLine, readLines, storeAt } from "../src/store.js";
 import { lineFor } from "../src/format.js";
 import { startServer } from "../src/server.js";
 
-const HELP = `localpin: point at any element of your local app, leave a note, and it lands in your agent's session.
+const HELP = `localpin: point at any element of your app, or any site, leave a note, and it lands in your agent's session.
 
 Usage
   npx localpin [start]          Start the server (port 3999) and print the setup page

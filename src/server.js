@@ -431,7 +431,7 @@ kbd{display:inline-grid;place-items:center;height:22px;padding:0 6px;border-radi
 button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 </style></head><body><main>
 <h1>localpin is running</h1>
-<p>Point at any element of your local app, leave a note, and it lands in your agent's session.</p>
+<p>Point at any element of your app, or any site, leave a note, and it lands in your agent's session.</p>
 <ol>
 <li><div class="card">
   <div class="head"><strong>Add it to your app</strong>
