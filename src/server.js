@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { LOGO_ICON, logo, MARK_PATHS } from "./logo.js";
 import { isLocalOrigin, LOCAL_HOSTS } from "./origins.js";
 import { appendLine, readLines, storeAt } from "./store.js";
 
@@ -211,7 +212,8 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
           pickerSource
             .replace("__LOCALPIN_SERVER__", self)
             .replace("__LOCALPIN_TOKEN__", token)
-            .replace("__LOCALPIN_VERSION__", version),
+            .replace("__LOCALPIN_VERSION__", version)
+            .replace('"__LOCALPIN_MARK__"', () => JSON.stringify(MARK_PATHS)),
         );
       return;
     }
@@ -387,7 +389,7 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
 const escapeHtml = (value) =>
   value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** The setup page: add localpin to the app, tell the agent, and press Feedback. */
+/** The setup page: add localpin to the app, tell the agent, and press localpin. */
 function setupPage(self, token) {
   const script = `${self}/picker.js?t=${token}`;
   const bookmarklet = `javascript:(()=>{if(window.__localpin)return window.__localpin.toggle();const s=document.createElement('script');s.src='${script}';document.documentElement.appendChild(s)})()`;
@@ -399,13 +401,16 @@ function setupPage(self, token) {
     `<button type="button" class="copy" data-copy="${escapeHtml(value)}" aria-label="${label}">${COPY_ICON}<span>Copy</span></button>`;
   const code = (text) => escapeHtml(text).replace(/`([^`]+)`/g, "<code>$1</code>");
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>localpin</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>localpin</title><link rel="icon" href="${LOGO_ICON}">
 <style>
 :root{color-scheme:light dark;--bg:#fff;--card:#fff;--fg:#14171a;--muted:#5b6670;--well:#f5f5f7;--seg:#eeeef0;--line:rgba(0,0,0,.12);--accent:#1b7fc4;--key:#fff;--fab:#14171a}
 @media (prefers-color-scheme:dark){:root{--bg:#121518;--card:#1a1e22;--fg:#eef1f4;--muted:#a3adb7;--well:#23282d;--seg:#23282d;--line:rgba(255,255,255,.12);--accent:#5fb4ec;--key:#2c3238;--fab:#eef1f4}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:640px;margin:0 auto;padding:40px 16px}
+.brand{display:grid;justify-items:center;gap:8px;margin:0 0 28px;color:var(--accent)}
+.brand .by{margin:0;font-size:13px}
+.brand .by a{color:var(--accent);font-weight:600;text-decoration:none}.brand .by a:hover{text-decoration:underline}
 h1{font-size:22px;margin:0 0 4px}p{color:var(--muted);margin:0 0 16px}
 ol{padding-left:20px;margin:0 0 18px}li{margin:0 0 18px}
 .card{display:grid;gap:12px;padding:16px;border-radius:14px;background:var(--card);box-shadow:0 0 0 .5px var(--line),0 4px 16px rgba(0,0,0,.05)}
@@ -430,6 +435,7 @@ kbd{display:inline-grid;place-items:center;height:22px;padding:0 6px;border-radi
 [hidden]{display:none!important}
 button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 </style></head><body><main>
+<header class="brand">${logo(64, { label: "localpin" })}<p class="by">by <a href="https://github.com/umershahzeb02" target="_blank" rel="noopener">shahzeb</a></p></header>
 <h1>localpin is running</h1>
 <p>Point at any element of your app, or any site, leave a note, and it lands in your agent's session.</p>
 <ol>
@@ -441,7 +447,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
     </div>
   </div>
   <div data-panel="bookmark" class="card-body" style="display:grid;gap:12px">
-    <div class="drag"><a class="pin" href="${escapeHtml(bookmarklet)}">${PIN_ICON}localpin</a><span class="hint">${ARROW_ICON}Drag to your bookmarks bar</span></div>
+    <div class="drag"><a class="pin" href="${escapeHtml(bookmarklet)}">${logo(20)}localpin</a><span class="hint">${ARROW_ICON}Drag to your bookmarks bar</span></div>
     <span class="small">Then open your app and click the bookmark.</span>
   </div>
   <div data-panel="script" style="display:grid;gap:12px" hidden>
@@ -456,8 +462,8 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
   <div class="well"><p class="prompt">${code(prompt)}</p>${copy("Copy the prompt", prompt.replace(/`/g, ""))}</div>
 </div></li>
 <li><div class="card">
-  <strong>Click Feedback</strong>
-  <div class="feedback"><span class="fab">${CURSOR_ICON}Feedback</span>appears in the corner. Click it, then any element. Or press <kbd id="keys">Alt+Shift+F</kbd></div>
+  <strong>Click localpin</strong>
+  <div class="feedback"><span class="fab">${logo(15)}localpin</span>appears in the corner. Click it, then any element. Or press <kbd id="keys">Alt+Shift+F</kbd></div>
 </div></li>
 </ol>
 <p>These links stay the same each time localpin starts.</p>
@@ -488,7 +494,5 @@ if (/Mac|iPhone|iPad/.test(navigator.platform)) document.getElementById("keys").
 
 const svg = (body, size = 16) =>
   `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
-const PIN_ICON = svg('<path d="M12 21s-6-5.7-6-11a6 6 0 0 1 12 0c0 5.3-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/>');
 const ARROW_ICON = svg('<path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/>', 18);
 const COPY_ICON = svg('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>', 13);
-const CURSOR_ICON = svg('<path d="M4 4l7 17 2.5-7.5L21 11z"/>', 14);

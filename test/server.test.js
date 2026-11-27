@@ -257,7 +257,7 @@ test("a note can be about several elements, or an area with what is inside it", 
 test("the setup page offers the bookmark or the script tag, the command, and a prompt to paste", async () => {
   const page = await call("/");
   assert.equal(page.status, 200);
-  for (const words of ["These links stay the same", "Add it to your app", "Drag to your bookmarks bar", "Script tag", "npx localpin watch", "in the background and monitor it", "Click Feedback"])
+  for (const words of ["These links stay the same", "Add it to your app", "Drag to your bookmarks bar", "Script tag", "npx localpin watch", "in the background and monitor it", "Click localpin"])
     assert.ok(page.body.includes(words), words);
   assert.ok(page.body.includes(`picker.js?t=${running.token}`));
 });
@@ -274,6 +274,8 @@ test("a restart keeps the token, so a bookmark dragged once keeps working", asyn
 test("an open page is told the picker's version, and the picker carries the same one", async () => {
   const served = await call(`/picker.js?t=${running.token}`);
   assert.ok(!served.body.includes("__LOCALPIN_VERSION__"));
+  assert.ok(!served.body.includes("__LOCALPIN_MARK__"));
+  assert.match(served.body, /const MARK = \["M/);
   const hello = await new Promise((resolve, reject) => {
     const req = request({
       host: "127.0.0.1",

@@ -8,6 +8,8 @@
   const SERVER = "__LOCALPIN_SERVER__";
   const TOKEN = "__LOCALPIN_TOKEN__";
   const VERSION = "__LOCALPIN_VERSION__";
+  // The localpin mark's paths, a compass in a 200 × 200 box; the server puts them in.
+  const MARK = "__LOCALPIN_MARK__";
   const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
   const SEND_KEYS = MAC ? "⌘↵" : "Ctrl↵";
   const AREA_MIN = 6;
@@ -27,7 +29,17 @@
   [hidden] { display: none !important; }
   code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 
-  .fab { pointer-events: auto; position: fixed; right: 16px; bottom: 16px; display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border: 0; border-radius: 9999px; background: var(--fg); color: var(--bg); font-size: 13px; font-weight: 600; box-shadow: 0 6px 20px var(--shadow); }
+  .dock { pointer-events: auto; position: fixed; right: 16px; bottom: 16px; display: flex; align-items: center; gap: 8px; }
+  .gear { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 9999px; background: var(--bg); color: var(--fg); box-shadow: 0 0 0 1px var(--line), 0 6px 20px var(--shadow); cursor: pointer; }
+  .gear[aria-expanded="true"] { color: var(--accent); }
+  .prefs { pointer-events: auto; position: fixed; right: 16px; bottom: 62px; width: 264px; display: grid; gap: 6px; padding: 12px 14px; border-radius: 12px; background: var(--bg); color: var(--fg); box-shadow: 0 0 0 1px var(--line), 0 10px 30px var(--shadow); font-size: 13px; }
+  .prefs .setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 600; }
+  .prefs p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+  .switch { position: relative; flex: none; width: 34px; height: 20px; padding: 0; border: 0; border-radius: 9999px; background: var(--line); cursor: pointer; transition: background 0.15s; }
+  .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 9999px; background: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25); transition: transform 0.15s; }
+  .switch[aria-checked="true"] { background: var(--accent); }
+  .switch[aria-checked="true"]::after { transform: translateX(14px); }
+  .fab { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border: 0; border-radius: 9999px; background: var(--fg); color: var(--bg); font-size: 13px; font-weight: 600; box-shadow: 0 6px 20px var(--shadow); }
   .fab[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); }
 
   .box { position: fixed; pointer-events: none; }
@@ -77,7 +89,7 @@
   .work { position: fixed; overflow: visible; pointer-events: none; }
   .work rect { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; animation: march 0.7s linear infinite; }
   @keyframes march { to { stroke-dashoffset: -10; } }
-  @media (prefers-reduced-motion: reduce) { .work rect, .flash, .dots i { animation: none; } .dots i { opacity: 0.6; } }
+  @media (prefers-reduced-motion: reduce) { .work rect, .flash, .dots i { animation: none; } .dots i { opacity: 0.6; } .switch, .switch::after { transition: none; } }
 
   .pin { pointer-events: auto; position: fixed; display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 5px; border: 2px solid var(--bg); border-radius: 9999px; background: var(--accent); color: var(--accent-fg); font-size: 11px; font-weight: 700; box-shadow: 0 2px 8px var(--shadow); }
   .pin.done { background: var(--ok); color: #ffffff; }
@@ -138,7 +150,11 @@
 <div class="pins"></div>
 <div class="cards" role="status" aria-live="polite"></div>
 <div class="toasts" role="status" aria-live="polite"></div>
-<button class="fab" type="button" aria-pressed="false" title="Pick an element to comment on (Alt+Shift+F)"></button>`;
+<div class="prefs" role="dialog" aria-label="localpin settings" hidden>
+  <div class="setting"><span id="keep-label">Keep picker on</span><button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="keep-label"></button></div>
+  <p>After you send a note, keep picking until you click Picking or press Esc.</p>
+</div>
+<div class="dock"><button class="gear" type="button" aria-label="Settings" aria-expanded="false" title="Settings"></button><button class="fab" type="button" aria-pressed="false" title="Pick an element to comment on (Alt+Shift+F)"></button></div>`;
   document.documentElement.appendChild(host);
 
   const $ = (selector) => root.querySelector(selector);
@@ -172,8 +188,20 @@
     }
     return svg;
   };
-  const CURSOR = ["M4 4l7 17 2.5-7.5L21 11z"];
+  /** The localpin mark, filled in the text colour. */
+  const mark = (size) => {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    for (const [key, value] of Object.entries({ "aria-hidden": "true", width: size, height: size, viewBox: "0 0 200 200", fill: "currentColor", "fill-rule": "evenodd" }))
+      svg.setAttribute(key, String(value));
+    for (const d of MARK) {
+      const path = document.createElementNS(SVG_NS, "path");
+      path.setAttribute("d", d);
+      svg.append(path);
+    }
+    return svg;
+  };
   const TICK = ["M5 12.5l4.5 4.5L19 7.5"];
+  const SLIDERS = ["M4 8h3", "M11 8h9", "M11 8a2 2 0 1 1-4 0a2 2 0 1 1 4 0", "M4 16h9", "M17 16h3", "M17 16a2 2 0 1 1-4 0a2 2 0 1 1 4 0"];
   const CLOSE = ["M6 6l12 12M18 6L6 18"];
   const LOCATE = ["M12 5a7 7 0 1 0 0 14a7 7 0 1 0 0-14", "M12 2v3M12 19v3M2 12h3M19 12h3"];
   const CAMERA = ["M4 8.5h3.2l1.8-2.5h6l1.8 2.5H20v10.5H4z", "M12 10.5a3.25 3.25 0 1 0 0 6.5a3.25 3.25 0 1 0 0-6.5"];
@@ -580,7 +608,7 @@
   function setPicking(on) {
     picking = on;
     fab.setAttribute("aria-pressed", String(on));
-    fab.replaceChildren(icon(CURSOR, 16), document.createTextNode(on ? "Picking" : "Feedback"));
+    fab.replaceChildren(mark(18), document.createTextNode(on ? "Picking" : "localpin"));
     bar.hidden = !on;
     const options = { capture: true };
     const method = on ? "addEventListener" : "removeEventListener";
@@ -930,6 +958,7 @@
       placeAll();
       // The note becomes its thread at once: what was said, and the agent working on it.
       showCard(entry);
+      if (keepPicking) setPicking(true);
     } catch (error) {
       toast([[true, "Not sent. "], [false, `Is localpin still running? (${error.message})`]]);
     } finally {
@@ -1307,6 +1336,7 @@
     for (const timer of timers) clearInterval(timer);
     document.removeEventListener("keydown", onDocumentKey, true);
     document.removeEventListener("keyup", onKeyUp, true);
+    document.removeEventListener("pointerdown", closePrefsOutside, true);
     window.removeEventListener("scroll", schedule, { capture: true });
     window.removeEventListener("resize", schedule);
     host.remove();
@@ -1344,21 +1374,62 @@
 
   // ---- Wiring ------------------------------------------------------------------------------------
 
-  fab.replaceChildren(icon(CURSOR, 16), document.createTextNode("Feedback"));
+  fab.replaceChildren(mark(18), document.createTextNode("localpin"));
   fab.addEventListener("click", () => {
     if (!pop.hidden) closeComposer();
     setPicking(!picking);
   });
-  root.querySelector(".cancel").addEventListener("click", closeComposer);
+  // Keep picker on: after a note is sent or put aside, picking goes on until Picking or Esc. The
+  // choice is kept for this site.
+  const KEEP_KEY = "localpin:keep-picking";
+  let keepPicking = false;
+  try {
+    keepPicking = localStorage.getItem(KEEP_KEY) === "on";
+  } catch {
+    // Storage refused: the switch starts off.
+  }
+  const gear = $(".gear");
+  const prefs = $(".prefs");
+  const keepSwitch = $(".switch");
+  const showPrefs = (open) => {
+    prefs.hidden = !open;
+    gear.setAttribute("aria-expanded", String(open));
+  };
+  const closePrefsOutside = (event) => {
+    if (!prefs.hidden && !isOurs(event.target)) showPrefs(false);
+  };
+  gear.append(icon(SLIDERS, 17));
+  gear.addEventListener("click", () => showPrefs(prefs.hidden));
+  keepSwitch.setAttribute("aria-checked", String(keepPicking));
+  keepSwitch.addEventListener("click", () => {
+    keepPicking = !keepPicking;
+    keepSwitch.setAttribute("aria-checked", String(keepPicking));
+    try {
+      localStorage.setItem(KEEP_KEY, keepPicking ? "on" : "off");
+    } catch {
+      // Storage refused: the choice lasts until the page reloads.
+    }
+  });
+  document.addEventListener("pointerdown", closePrefsOutside, true);
+  const putAside = () => {
+    closeComposer();
+    if (keepPicking) setPicking(true);
+  };
+  root.querySelector(".cancel").addEventListener("click", putAside);
   pop.addEventListener("submit", send);
   cam.append(icon(CAMERA, 17));
   cam.addEventListener("click", () => void shoot());
   note.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) send(event);
-    if (event.key === "Escape") closeComposer();
+    if (event.key === "Escape") putAside();
     event.stopPropagation();
   });
   function onDocumentKey(event) {
+    if (event.key === "Escape" && !prefs.hidden) {
+      event.preventDefault();
+      showPrefs(false);
+      return;
+    }
     if (event.altKey && event.shiftKey && event.code === "KeyF") {
       event.preventDefault();
       if (!pop.hidden) closeComposer();

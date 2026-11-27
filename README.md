@@ -12,7 +12,7 @@ It works like comments on a design canvas, but on your running app, or on any ot
 npx localpin
 ```
 
-That starts a small server on `http://localhost:3999`. Open it for the three setup steps: add localpin to your app, tell your agent, and press Feedback. The page has a prompt you can paste to your agent as it is.
+That starts a small server on `http://localhost:3999`. Open it for the three setup steps: add localpin to your app, tell your agent, and press localpin. The page has a prompt you can paste to your agent as it is.
 
 To add it to your app, drag the **localpin** button to your bookmarks bar and click it on your app, or load the picker from your app in development:
 
@@ -20,7 +20,7 @@ To add it to your app, drag the **localpin** button to your bookmarks bar and cl
 <script src="http://localhost:3999/picker.js?t=<token from the setup page>" defer></script>
 ```
 
-A **Feedback** button appears in the corner. Press it, or `Alt+Shift+F`, and elements are outlined as you hover, labelled with their component and size. Then:
+A **localpin** button, with the compass, appears in the corner. Press it, or `Alt+Shift+F`, and elements are outlined as you hover, labelled with their component and size. Then:
 
 | Key | While picking |
 |---|---|
@@ -30,6 +30,8 @@ A **Feedback** button appears in the corner. Press it, or `Alt+Shift+F`, and ele
 | Drag | Pick an area; the note names what is inside it |
 | `Enter` | Write the note for what is highlighted |
 | `Esc` | Stop |
+
+The settings button beside it has **Keep picker on**: with it on, picking goes on after you send a note, until you click **Picking** or press `Esc`. Each site remembers the choice.
 
 Press **Send**, or `Ctrl+Enter` (`⌘↵` on a Mac). The note's card opens below what you picked and stays open as the conversation: it shows "Agent is working on it" while the agent works, and a dashed line moves round what you picked.
 
