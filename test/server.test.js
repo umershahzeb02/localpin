@@ -402,3 +402,17 @@ test("a reloaded page gets back only its own site's notes", async () => {
   assert.ok(!(await listed("http://localhost:3000")).includes(fromShop));
   assert.ok(!(await listed("https://other.example")).includes(fromShop));
 });
+
+test("the person can reply to any reply, or resolve the thread, and the agent hears each", async () => {
+  const reply = await call("/answer", { method: "POST", headers: pageHeaders(), body: { id: "abc123", kind: "reply", text: "And the Deleted tab?" } });
+  assert.equal(reply.status, 201);
+  const resolved = await call("/answer", { method: "POST", headers: pageHeaders(), body: { id: "abc123", kind: "resolved" } });
+  assert.equal(resolved.status, 201);
+  // A reply needs its words; resolving needs none, as Fixed doesn't.
+  assert.equal((await call("/answer", { method: "POST", headers: pageHeaders(), body: { id: "abc123", kind: "reply" } })).status, 400);
+  const lines = readFileSync(running.store.inbox, "utf8").trim().split("\n").map((line) => JSON.parse(line)).slice(-2).map(lineFor);
+  assert.deepEqual(lines, [
+    '[localpin #abc123] replied: "And the Deleted tab?"',
+    "[localpin #abc123] resolved: the person closed the thread",
+  ]);
+});

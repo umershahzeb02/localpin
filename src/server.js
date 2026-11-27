@@ -129,8 +129,14 @@ export function cleanNote(raw) {
   };
 }
 
-/** How the person answered a reply on the page: it's fixed, it's not quite, or their answer to a question. */
-export const ANSWER_KINDS = new Set(["fixed", "not-quite", "answer"]);
+/**
+ * How the person answered a reply on the page: it's fixed, it's not quite, their answer to a
+ * question, a reply to any other, or the thread resolved.
+ */
+export const ANSWER_KINDS = new Set(["fixed", "not-quite", "answer", "reply", "resolved"]);
+
+/** Answers that close a thread, and so carry no words. */
+const CLOSING = new Set(["fixed", "resolved"]);
 
 /** What a reply is: work done, a question back to the person, or an update with the work still going. */
 export const REPLY_KINDS = new Set(["done", "ask", "update"]);
@@ -245,8 +251,8 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
       const note = clip(body?.id, 40);
       const kind = ANSWER_KINDS.has(body?.kind) ? body.kind : undefined;
       const text = clip(body?.text, 4000)?.trim();
-      if (!note || !kind || (kind !== "fixed" && !text)) {
-        res.writeHead(400, cors).end(JSON.stringify({ error: "id, kind and, unless it's fixed, text are required" }));
+      if (!note || !kind || (!CLOSING.has(kind) && !text)) {
+        res.writeHead(400, cors).end(JSON.stringify({ error: "id, kind and, unless it's fixed or resolved, text are required" }));
         return;
       }
       appendLine(store.inbox, { type: "answer", note, kind, ...(text ? { text } : {}), at: new Date().toISOString() });

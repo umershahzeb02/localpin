@@ -972,8 +972,21 @@
     placeAll();
   }
 
+  /** Closes the thread, as fixed or resolved: the agent hears which, and the pin and card go. */
+  async function closeThread(entry, kind, button) {
+    if (button) button.disabled = true;
+    try {
+      await post("/answer", { id: entry.id, kind });
+      clearNote(entry);
+    } catch (error) {
+      toast([[true, "Not sent. "], [false, `Is localpin still running? (${error.message})`]]);
+      if (button) button.disabled = false;
+    }
+  }
+
   function answerBox(entry, kind, card) {
-    const box = el("textarea", { "aria-label": kind === "answer" ? "Your answer" : "What's still wrong", placeholder: kind === "answer" ? "Your answer" : "What's still wrong" });
+    const prompt = { answer: "Your answer", reply: "Your reply", "not-quite": "What's still wrong" }[kind];
+    const box = el("textarea", { "aria-label": prompt, placeholder: prompt });
     const sendAnswer = el("button", { type: "button", class: "primary" }, document.createTextNode("Send"), el("kbd", { text: SEND_KEYS }));
     const submit = async () => {
       const text = box.value.trim();
@@ -996,7 +1009,9 @@
       event.stopPropagation();
     });
     const row = el("div", { class: "row" });
-    if (kind === "not-quite") row.append(el("button", { type: "button", class: "ghost", text: "Cancel", onclick: () => showCard(entry) }));
+    // A question can be let go unanswered; a reply or a "not quite" opened by mistake, put back.
+    if (kind === "answer") row.append(el("button", { type: "button", class: "ghost", text: "Resolve", onclick: () => closeThread(entry, "resolved") }));
+    else row.append(el("button", { type: "button", class: "ghost", text: "Cancel", onclick: () => showCard(entry) }));
     row.append(sendAnswer);
     card.append(el("label", {}, box), row);
     setTimeout(() => box.focus(), 0);
@@ -1059,23 +1074,23 @@
     card.append(el("button", { type: "button", class: "quote", "aria-label": `Show note ${entry.n} on the page`, onclick: () => locate(entry) }, badge, el("span", { class: "text", text: entry.comment }), icon(LOCATE, 14)));
     if (reply) card.append(...words(reply.message).filter(Boolean));
     else card.append(el("p", { class: "msg", text: "Being worked on." }));
+    // Every reply can be answered and closed: work done is Fixed or Not quite; a question is answered
+    // or let go; anything else, an update or an answer to the person's question, gets Reply or Resolve.
+    const closing = (kind, label) => {
+      const button = el("button", { type: "button", class: "fixed" }, icon(TICK, 14, 3), document.createTextNode(label));
+      button.addEventListener("click", () => closeThread(entry, kind, button));
+      return button;
+    };
     if (reply && entry.status === "done" && !answering) {
-      const fixed = el("button", { type: "button", class: "fixed" }, icon(TICK, 14, 3), document.createTextNode("Fixed"));
-      fixed.addEventListener("click", async () => {
-        fixed.disabled = true;
-        try {
-          await post("/answer", { id: entry.id, kind: "fixed" });
-          clearNote(entry);
-        } catch (error) {
-          toast([[true, "Not sent. "], [false, `Is localpin still running? (${error.message})`]]);
-          fixed.disabled = false;
-        }
-      });
-      card.append(el("div", { class: "row" }, el("button", { type: "button", class: "ghost", text: "Not quite", onclick: () => showCard(entry, { answering: true }) }), fixed));
+      card.append(el("div", { class: "row" }, el("button", { type: "button", class: "ghost", text: "Not quite", onclick: () => showCard(entry, { answering: true }) }), closing("fixed", "Fixed")));
     } else if (reply && entry.status === "done" && answering) {
       answerBox(entry, "not-quite", card);
     } else if (reply && entry.status === "ask") {
       answerBox(entry, "answer", card);
+    } else if (reply && entry.status === "update" && !answering) {
+      card.append(el("div", { class: "row" }, el("button", { type: "button", class: "ghost", text: "Reply", onclick: () => showCard(entry, { answering: true }) }), closing("resolved", "Resolve")));
+    } else if (reply && entry.status === "update" && answering) {
+      answerBox(entry, "reply", card);
     }
     // One thread open at a time; any other stays a click away on its pin.
     for (const other of notes.values()) if (other !== entry && other.card) hideCard(other);
@@ -1141,7 +1156,7 @@
     const last = events.at(-1);
     const reply = note.replies.at(-1);
     if (!last) return { status: "working" };
-    if (last.answer) return last.answer.kind === "fixed" ? { status: "cleared" } : { status: "working", reply };
+    if (last.answer) return last.answer.kind === "fixed" || last.answer.kind === "resolved" ? { status: "cleared" } : { status: "working", reply };
     const kind = last.reply.kind ?? (last.reply.done === false ? "update" : "done");
     return { status: kind === "ask" ? "ask" : kind === "update" ? "update" : "done", reply };
   }

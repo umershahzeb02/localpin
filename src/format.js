@@ -15,6 +15,8 @@ const ANSWERS = {
   fixed: () => "fixed: the person confirmed it is done",
   "not-quite": (text) => `not quite: "${text}"`,
   answer: (text) => `answered: "${text}"`,
+  reply: (text) => `replied: "${text}"`,
+  resolved: () => "resolved: the person closed the thread",
 };
 
 /**

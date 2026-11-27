@@ -63,6 +63,8 @@ A note about several elements lists each one, and an area note gives the area an
 [localpin #0a507a] not quite: "It still wraps at 1024 px"
 [localpin #0a507a] answered: "Two cards a row"
 [localpin #0a507a] fixed: the person confirmed it is done
+[localpin #0a507a] replied: "And the Deleted tab?"
+[localpin #0a507a] resolved: the person closed the thread
 ```
 
 In Claude Code, ask Claude to run `npx localpin watch` with its Monitor tool. Each line then wakes the session as a notification. Other agents can run it as a background command and read its output.
@@ -75,8 +77,10 @@ npx localpin reply 0a507a "Done: it's the primary button now."
 
 The reply shows on the page as a card from "Agent", with the note it answers; a click on the note scrolls to the element. The pin turns into a tick, and the person can press **Fixed**, which clears the tick, or **Not quite** and say what's still wrong. Words in backticks show as code, and file names it mentions show as chips.
 
-- `--ask` asks a question instead. The pin shows a `?` and the card has a box for the answer.
-- `--open` sends an update while the work goes on. The dashed line keeps moving.
+- `--ask` asks a question instead. The pin shows a `?` and the card has a box for the answer, or **Resolve** to let it go.
+- `--open` sends an update while the work goes on, or an answer to the person's own question. The dashed line keeps moving, and the card has **Reply** and **Resolve**.
+
+Every card can be answered or closed. A reply arrives as `replied: "…"`, and closing a thread as `resolved: the person closed the thread`.
 
 The other commands:
 
