@@ -57,7 +57,9 @@ The `extension` folder is a Chrome extension that does what the bookmark does, a
 - **Every time.** Turn on **Start on this site every time** in the popup, and localpin is there after each reload. Chrome asks for that site only; your own `localhost` apps need no asking.
 - **Replies while you're elsewhere.** A reply you haven't seen shows as a count on the icon and a notification. Click either to go to the note.
 
-To install it, open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick the `extension` folder of this repository. It needs localpin 0.3.0 or later.
+To install it, download `localpin-extension-<version>.zip` from the [latest release](https://github.com/umershahzeb02/localpin/releases/latest) and unzip it. Then open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick the unzipped folder. From a clone of this repository, pick its `extension` folder instead. It needs localpin 0.3.0 or later.
+
+`npm run pack:extension` builds that zip into `dist/`. The Chrome Web Store listing, its images and the answers to its privacy questions are in [`store/`](store/LISTING.md), and the extension's privacy policy is [PRIVACY.md](PRIVACY.md).
 
 After a reload on a site set to start every time, Chrome lets the extension take the tab only once you've used its icon or shortcut there, so until then the camera asks to share the tab as before.
 

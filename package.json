@@ -26,7 +26,8 @@
   },
   "scripts": {
     "test": "node --test test/",
-    "build:extension": "node scripts/build-extension.js"
+    "build:extension": "node scripts/build-extension.js",
+    "pack:extension": "node scripts/build-extension.js && node scripts/pack-extension.js"
   },
   "keywords": [
     "feedback",

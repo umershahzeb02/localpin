@@ -46,3 +46,14 @@ test("the popup and the scripts the extension puts on a page are there", () => {
   const background = read("extension/background.js");
   assert.match(background, /files: \["bridge\.js", "picker\.js"\]/);
 });
+
+test("the store zip holds every extension file, manifest at the top, the same bytes each time", async () => {
+  const { packExtension } = await import("../scripts/pack-extension.js");
+  const { version } = JSON.parse(read("package.json"));
+  const { name, names, zip } = packExtension();
+  assert.equal(name, `localpin-extension-${version}.zip`);
+  for (const path of ["manifest.json", "background.js", "bridge.js", "picker.js", "popup.html", "icons/128.png"]) assert.ok(names.includes(path), path);
+  assert.ok(names.every((path) => !path.startsWith("extension/")));
+  assert.equal(zip.readUInt32LE(zip.length - 22), 0x06054b50);
+  assert.ok(packExtension().zip.equals(zip));
+});
