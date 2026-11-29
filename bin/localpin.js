@@ -117,8 +117,14 @@ async function reply(options, args) {
         body: JSON.stringify({ id, message, kind }),
       });
       if (response.ok) {
-        const { delivered } = await response.json();
-        process.stdout.write(delivered ? `Replied to #${id} on ${delivered} open page(s).\n` : `Saved the reply to #${id}; no page is open to show it.\n`);
+        const { delivered, extensions } = await response.json();
+        process.stdout.write(
+          delivered
+            ? `Replied to #${id} on ${delivered} open page(s).\n`
+            : extensions
+              ? `Replied to #${id}; the localpin extension has it.\n`
+              : `Saved the reply to #${id}; no page is open to show it.\n`,
+        );
         return;
       }
     } catch {

@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LOGO_ICON, logo, MARK_PATHS } from "./logo.js";
 import { isLocalOrigin, LOCAL_HOSTS } from "./origins.js";
@@ -10,6 +10,7 @@ import { appendLine, readLines, storeAt } from "./store.js";
 export { isLocalOrigin };
 
 const here = dirname(fileURLToPath(import.meta.url));
+const PACKAGE_VERSION = JSON.parse(readFileSync(join(here, "..", "package.json"), "utf8")).version;
 const MAX_BODY = 512 * 1024;
 const shortId = () => randomBytes(3).toString("hex");
 const TOKEN_SHAPE = /^[0-9a-f]{32}$/;
@@ -59,6 +60,23 @@ function readBytes(req, max) {
 }
 
 const readBody = async (req) => (await readBytes(req, MAX_BODY)).toString("utf8");
+
+/** The Origin a browser extension's requests carry, which no page's script can claim. */
+const EXTENSION_ORIGIN = /^(?:chrome|moz|safari-web)-extension:\/\/[\w.-]+$/;
+
+/** The site a request from the extension says it is for: an http or https origin, or nothing. */
+function siteOf(value) {
+  if (typeof value !== "string") return undefined;
+  try {
+    const url = new URL(value);
+    return (url.protocol === "http:" || url.protocol === "https:") && url.origin === value ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A listener that hears every site's replies: the extension, which takes each to its own tab. */
+const EVERY_SITE = Symbol("every site");
 
 /** A screenshot is at most this large, which a full-width crop is well under. */
 const MAX_SHOT = 8 * 1024 * 1024;
@@ -154,11 +172,13 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
   const version = createHash("sha256").update(pickerSource).digest("hex").slice(0, 12);
   // Each open page's stream, by the site the page is on: a reply goes only to its note's site.
   const listeners = new Map();
-  // Which site each note came from, so its replies, and its pins after a reload, go back there only.
-  const noteOrigins = new Map(
+  // Which site each note came from, so its replies, and its pins after a reload, go back there only;
+  // and its page and words, which the extension shows when a reply comes while you are elsewhere.
+  const noteSummary = (entry) => ({ origin: entry.origin, url: entry.url, comment: entry.comment });
+  const knownNotes = new Map(
     readLines(store.inbox)
-      .filter((entry) => entry.type !== "answer" && entry.id && entry.origin)
-      .map((entry) => [entry.id, entry.origin]),
+      .filter((entry) => entry.type !== "answer" && entry.id)
+      .map((entry) => [entry.id, noteSummary(entry)]),
   );
   /**
    * Whether a page on `origin` may see what belongs to a note from `noteOrigin`: the same site, or,
@@ -175,6 +195,11 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
 
   const server = createServer(async (req, res) => {
     const origin = req.headers.origin;
+    // A page's site is its own origin, which its scripts can't change. The extension asks on a page's
+    // behalf, so it names that page's site; so may a program on this machine, which sends no Origin.
+    const fromExtension = EXTENSION_ORIGIN.test(origin ?? "");
+    const trusted = !origin || fromExtension;
+    const site = trusted ? siteOf(req.headers["x-localpin-site"]) : origin;
     const url = new URL(req.url ?? "/", "http://localhost");
     // A page on another site resolving to this machine still names that site in Host.
     const hostname = (req.headers.host ?? "").replace(/:\d+$/, "");
@@ -182,14 +207,20 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
       res.writeHead(403).end("localpin only answers on localhost");
       return;
     }
-    const cors = originAllowed(origin)
-      ? {
-          "access-control-allow-origin": origin,
-          "access-control-allow-headers": "content-type, x-localpin-token",
-          "access-control-allow-methods": "GET, POST, OPTIONS",
-          vary: "origin",
-        }
-      : {};
+    const cors =
+      fromExtension || originAllowed(origin)
+        ? {
+            "access-control-allow-origin": origin,
+            "access-control-allow-headers": "content-type, x-localpin-token, x-localpin-site",
+            "access-control-allow-methods": "GET, POST, OPTIONS",
+            vary: "origin",
+          }
+        : {};
+    // Whether this request may act for its site: a page on an allowed site, or the extension or a
+    // program naming one.
+    const siteAllowed = originAllowed(site);
+    // Whether it may read or listen at all: the extension, a program, or a page on an allowed site.
+    const readerAllowed = trusted || originAllowed(origin);
     if (req.method === "OPTIONS") {
       res.writeHead(cors["access-control-allow-origin"] ? 204 : 403, cors).end();
       return;
@@ -197,6 +228,18 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
     const tokenOk = (url.searchParams.get("t") ?? req.headers["x-localpin-token"]) === token;
     const self = `http://${req.headers.host}`;
 
+    if (req.method === "GET" && url.pathname === "/pair") {
+      // The extension connects itself here. Only it, or a program on this machine, can read the token:
+      // a page's request carries its own Origin and is refused, and the answer has no CORS header.
+      if (!trusted) {
+        res.writeHead(403).end();
+        return;
+      }
+      res
+        .writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" })
+        .end(JSON.stringify({ token, version: PACKAGE_VERSION, picker: version, project: basename(dirname(store.root)) }));
+      return;
+    }
     if (req.method === "GET" && url.pathname === "/") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(setupPage(self, token));
       return;
@@ -218,7 +261,7 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
       return;
     }
     if (req.method === "GET" && url.pathname === "/events") {
-      if (!tokenOk || (origin && !cors["access-control-allow-origin"])) {
+      if (!tokenOk || !readerAllowed) {
         res.writeHead(403).end();
         return;
       }
@@ -229,7 +272,8 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
         connection: "keep-alive",
       });
       res.write(`event: hello\ndata: ${JSON.stringify({ version })}\n\n`);
-      listeners.set(res, origin);
+      // The extension, or a program, listening for no one site hears them all.
+      listeners.set(res, trusted && !site ? EVERY_SITE : site);
       const ping = setInterval(() => res.write(": ping\n\n"), 25_000);
       req.on("close", () => {
         clearInterval(ping);
@@ -239,7 +283,7 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
     }
     if (req.method === "POST" && url.pathname === "/answer") {
       // The person's answer to a reply: it goes to the agent the same way a note does.
-      if (!tokenOk || !cors["access-control-allow-origin"]) {
+      if (!tokenOk || !siteAllowed) {
         res.writeHead(403, cors).end(JSON.stringify({ error: "not allowed" }));
         return;
       }
@@ -263,7 +307,7 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
     }
     if (req.method === "POST" && url.pathname === "/shot") {
       // A screenshot of an area, taken by the page, kept until its note is sent with its name.
-      if (!tokenOk || !cors["access-control-allow-origin"]) {
+      if (!tokenOk || !siteAllowed) {
         res.writeHead(403, cors).end(JSON.stringify({ error: "not allowed" }));
         return;
       }
@@ -288,7 +332,7 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
     if (req.method === "POST" && (url.pathname === "/feedback" || url.pathname === "/reply")) {
       // Notes come from local pages; replies come from the CLI, which sends no Origin.
       const fromPage = url.pathname === "/feedback";
-      if (!tokenOk || (fromPage ? !cors["access-control-allow-origin"] : origin && !isLocalOrigin(origin))) {
+      if (!tokenOk || (fromPage ? !siteAllowed : origin && !isLocalOrigin(origin))) {
         res.writeHead(403, cors).end(JSON.stringify({ error: "not allowed" }));
         return;
       }
@@ -311,12 +355,12 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
         const saved = {
           id: shortId(),
           at: new Date().toISOString(),
-          ...(origin ? { origin } : {}),
+          ...(site ? { origin: site } : {}),
           ...rest,
           ...(path && existsSync(path) ? { shot: { path, width: shot.width, height: shot.height } } : {}),
         };
         appendLine(store.inbox, saved);
-        if (origin) noteOrigins.set(saved.id, origin);
+        knownNotes.set(saved.id, noteSummary(saved));
         res.writeHead(201, { ...cors, "content-type": "application/json" }).end(JSON.stringify({ id: saved.id }));
         return;
       }
@@ -331,30 +375,40 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
       const reply = { id, message, kind, done: kind === "done", at: new Date().toISOString() };
       appendLine(store.replies, reply);
       let delivered = 0;
-      for (const [listener, pageOrigin] of listeners) {
-        if (!sameSite(pageOrigin, noteOrigins.get(id))) continue;
-        listener.write(`data: ${JSON.stringify(reply)}\n\n`);
-        delivered += 1;
+      let extensions = 0;
+      const about = knownNotes.get(id);
+      for (const [listener, pageSite] of listeners) {
+        if (pageSite === EVERY_SITE) {
+          // The extension routes it to the note's site itself, and needs the note to tell you of it.
+          listener.write(`data: ${JSON.stringify({ ...reply, note: about ?? {} })}\n\n`);
+          extensions += 1;
+        } else if (sameSite(pageSite, about?.origin)) {
+          listener.write(`data: ${JSON.stringify(reply)}\n\n`);
+          delivered += 1;
+        }
       }
-      res.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, delivered }));
+      res.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, delivered, extensions }));
       return;
     }
     if (req.method === "GET" && url.pathname === "/notes") {
       // After a reload, often the agent's own change reloading the app, the page puts back its pins
       // and shows any reply that came while it was away: each note's elements, replies and answers.
-      if (!tokenOk || (origin && !cors["access-control-allow-origin"])) {
+      if (!tokenOk || !readerAllowed) {
         res.writeHead(403).end();
         return;
       }
+      // A page gets its own site's notes; the extension the site it names, or every site's.
+      const scope = trusted ? site : origin;
       const replies = readLines(store.replies);
       const entries = readLines(store.inbox);
       const answers = entries.filter((entry) => entry.type === "answer");
       const notes = entries
-        .filter((entry) => entry.type !== "answer" && (!origin || sameSite(origin, entry.origin)))
+        .filter((entry) => entry.type !== "answer" && (!scope || sameSite(scope, entry.origin)))
         .slice(-50)
         .map((note) => ({
           id: note.id,
           at: note.at,
+          origin: note.origin,
           url: note.url,
           selector: note.element?.selector,
           selectors: (note.elements ?? [note.element ?? {}]).map((element) => element.selector).filter(Boolean),

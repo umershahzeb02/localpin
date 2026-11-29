@@ -117,6 +117,8 @@ test("the picker is served only with this run's token, with the server filled in
   assert.equal(served.status, 200);
   assert.ok(served.body.includes(running.token));
   assert.ok(!served.body.includes("__LOCALPIN_SERVER__"));
+  // Served, it talks to the server itself; only the extension's own copy asks the extension.
+  assert.match(served.body, /const EXTENSION = "__LOCALPIN_EXTENSION__" === "yes";/);
 });
 
 test("a reply reaches an open page as an event and is kept", async () => {
@@ -360,10 +362,10 @@ test("a note naming a screenshot that isn't there keeps none, and can't name a f
 });
 
 /** An open page's event stream, from a page on this origin: the replies it is sent. */
-async function openPage(origin) {
+async function openPage(origin, extra = {}) {
   const replies = [];
   const { req, res } = await new Promise((resolve, reject) => {
-    const req = request({ host: "127.0.0.1", port: running.port, path: `/events?t=${running.token}`, headers: { host: `localhost:${running.port}`, origin } });
+    const req = request({ host: "127.0.0.1", port: running.port, path: `/events?t=${running.token}`, headers: { host: `localhost:${running.port}`, origin, ...extra } });
     req.on("response", (res) => resolve({ req, res }));
     req.on("error", reject);
     req.end();
@@ -417,4 +419,117 @@ test("the person can reply to any reply, or resolve the thread, and the agent he
     '[localpin #abc123] replied: "And the Deleted tab?"',
     "[localpin #abc123] resolved: the person closed the thread",
   ]);
+});
+
+const EXTENSION = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
+const fromExtension = (site) => ({ origin: EXTENSION, "content-type": "application/json", "x-localpin-token": running.token, ...(site ? { "x-localpin-site": site } : {}) });
+const savedNote = (response) => {
+  const { id } = JSON.parse(response.body);
+  return readFileSync(running.store.inbox, "utf8").trim().split("\n").map((line) => JSON.parse(line)).find((entry) => entry.id === id);
+};
+
+test("the extension, or a program here, can read the token to connect; a page can't", async () => {
+  for (const headers of [{}, { origin: EXTENSION }]) {
+    const paired = await call("/pair", { headers });
+    assert.equal(paired.status, 200);
+    const { token, version, project } = JSON.parse(paired.body);
+    assert.equal(token, running.token);
+    assert.match(version, /^\d+\.\d+\.\d+/);
+    assert.equal(typeof project, "string");
+    // No page could read the answer, even if it were sent.
+    assert.equal(paired.headers["access-control-allow-origin"], undefined);
+    assert.equal(paired.headers["x-content-type-options"], "nosniff");
+  }
+  for (const origin of ["http://localhost:3000", "https://shop.example", "null"]) {
+    assert.equal((await call("/pair", { headers: { origin } })).status, 403, origin);
+  }
+});
+
+test("a note through the extension is kept under the site it names, which a page can't name", async () => {
+  const viaExtension = await call("/feedback", { method: "POST", headers: fromExtension("https://shop.example"), body: note });
+  assert.equal(viaExtension.status, 201);
+  assert.equal(savedNote(viaExtension).origin, "https://shop.example");
+  // A page's site is its own origin, whatever it says.
+  const page = await call("/feedback", { method: "POST", headers: { ...pageHeaders(), "x-localpin-site": "https://shop.example" }, body: note });
+  assert.equal(savedNote(page).origin, "http://localhost:3000");
+  // The extension has to say which site; and only an http or https one.
+  assert.equal((await call("/feedback", { method: "POST", headers: fromExtension(), body: note })).status, 403);
+  assert.equal((await call("/feedback", { method: "POST", headers: fromExtension("file:///etc"), body: note })).status, 403);
+  assert.equal((await call("/feedback", { method: "POST", headers: fromExtension("https://shop.example/path"), body: note })).status, 403);
+  const shot = await call("/shot", { method: "POST", headers: { ...fromExtension("https://shop.example"), "content-type": "image/png" }, body: PNG });
+  assert.equal(shot.status, 201);
+  const answer = await call("/answer", { method: "POST", headers: fromExtension("https://shop.example"), body: { id: "abc123", kind: "fixed" } });
+  assert.equal(answer.status, 201);
+  const preflight = await call("/feedback", { method: "OPTIONS", headers: { origin: EXTENSION } });
+  assert.equal(preflight.status, 204);
+  assert.match(preflight.headers["access-control-allow-headers"], /x-localpin-site/);
+});
+
+test("the extension hears every site's replies, with the note's page and words, and pages still only their own", async () => {
+  const extension = await openPage(EXTENSION);
+  const shop = await openPage("https://shop.example");
+  try {
+    const fromShop = savedNote(await call("/feedback", { method: "POST", headers: fromExtension("https://shop.example"), body: { ...note, comment: "Shop card", url: "https://shop.example/cart" } })).id;
+    const fromApp = savedNote(await call("/feedback", { method: "POST", headers: pageHeaders(), body: note })).id;
+    const shopReply = await call("/reply", { method: "POST", headers: { "x-localpin-token": running.token }, body: { id: fromShop, message: "Copied the card" } });
+    assert.deepEqual(JSON.parse(shopReply.body), { ok: true, delivered: 1, extensions: 1 });
+    await call("/reply", { method: "POST", headers: { "x-localpin-token": running.token }, body: { id: fromApp, message: "Made it blue", kind: "ask" } });
+    await settle();
+    assert.deepEqual(
+      extension.replies.map((reply) => [reply.id, reply.message, reply.note.origin, reply.note.url, reply.note.comment]),
+      [
+        [fromShop, "Copied the card", "https://shop.example", "https://shop.example/cart", "Shop card"],
+        [fromApp, "Made it blue", "http://localhost:3000", "http://localhost:3000/x", "Make this blue"],
+      ],
+    );
+    assert.deepEqual(shop.replies.map((reply) => reply.message), ["Copied the card"]);
+    assert.equal(shop.replies[0].note, undefined);
+  } finally {
+    extension.close();
+    shop.close();
+  }
+  // Listening for one site, the extension hears that site only.
+  const scoped = await openPage(EXTENSION, { "x-localpin-site": "https://other.example" });
+  try {
+    const fromShop = savedNote(await call("/feedback", { method: "POST", headers: fromExtension("https://shop.example"), body: note })).id;
+    await call("/reply", { method: "POST", headers: { "x-localpin-token": running.token }, body: { id: fromShop, message: "Not for you" } });
+    await settle();
+    assert.deepEqual(scoped.replies, []);
+  } finally {
+    scoped.close();
+  }
+});
+
+test("the extension gets back the notes of the site it names, or every site's with where each came from", async () => {
+  const fromShop = savedNote(await call("/feedback", { method: "POST", headers: fromExtension("https://shop.example"), body: { ...note, comment: "Shop only" } })).id;
+  const listed = (headers) => call("/notes", { headers: { origin: EXTENSION, "x-localpin-token": running.token, ...headers } }).then((response) => JSON.parse(response.body));
+  assert.ok((await listed({ "x-localpin-site": "https://shop.example" })).some((entry) => entry.id === fromShop));
+  assert.ok(!(await listed({ "x-localpin-site": "http://localhost:3000" })).some((entry) => entry.id === fromShop));
+  const every = await listed({});
+  assert.equal(every.find((entry) => entry.id === fromShop).origin, "https://shop.example");
+  assert.ok(every.some((entry) => entry.origin === "http://localhost:3000"));
+});
+
+test("with --local-only, the extension may act only for a local site or one allowed", async () => {
+  const strictDir = mkdtempSync(join(tmpdir(), "localpin-strict-"));
+  const strict = await startServer({ port: 0, dir: strictDir, localOnly: true });
+  const send = (site) =>
+    new Promise((resolve, reject) => {
+      const req = request(
+        { host: "127.0.0.1", port: strict.port, path: "/feedback", method: "POST", headers: { host: `localhost:${strict.port}`, origin: EXTENSION, "x-localpin-site": site, "content-type": "application/json", "x-localpin-token": strict.token } },
+        (res) => {
+          res.resume();
+          res.on("end", () => resolve(res.statusCode));
+        },
+      );
+      req.on("error", reject);
+      req.end(JSON.stringify(note));
+    });
+  try {
+    assert.equal(await send("https://shop.example"), 403);
+    assert.equal(await send("http://localhost:5173"), 201);
+  } finally {
+    await strict.stop();
+    rmSync(strictDir, { recursive: true, force: true });
+  }
 });

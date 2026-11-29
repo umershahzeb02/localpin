@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>localpin</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<header class="top">
+  <span class="mark" id="mark"></span>
+  <strong>localpin</strong>
+  <span class="status" id="status" role="status"><i aria-hidden="true"></i><span id="status-text">Connecting…</span></span>
+</header>
+
+<main>
+  <section class="ready" id="ready" hidden>
+    <button class="primary" id="pick" type="button"><span>Pick an element</span><kbd id="keys" hidden></kbd></button>
+    <p class="note" id="cannot" hidden>localpin runs only on web pages.</p>
+    <div class="setting" id="auto-row" hidden>
+      <span class="label" id="auto-label">Start on <b id="site"></b> every time</span>
+      <button class="switch" id="auto" type="button" role="switch" aria-checked="false" aria-labelledby="auto-label"></button>
+    </div>
+  </section>
+
+  <section class="offline" id="offline" hidden>
+    <p class="lead" id="offline-title">localpin isn't running</p>
+    <p class="note" id="offline-text">Start it in your project, then try again.</p>
+    <div class="well" id="offline-command"><code>npx localpin</code></div>
+    <button class="secondary" id="retry" type="button">Try again</button>
+  </section>
+
+  <section class="replies" id="replies" hidden>
+    <h2>Replies waiting</h2>
+    <ul id="list"></ul>
+  </section>
+</main>
+
+<footer>
+  <div class="where"><span id="where"></span><button class="link" id="change" type="button">Change</button></div>
+  <form class="server" id="server-form" hidden>
+    <label class="sr" for="server">localpin's address</label>
+    <input id="server" type="url" spellcheck="false" autocomplete="off" placeholder="http://localhost:3999">
+    <button class="secondary" type="submit">Connect</button>
+  </form>
+</footer>
+<script type="module" src="popup.js"></script>
+</body>
+</html>

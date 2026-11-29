@@ -47,6 +47,20 @@ The camera is offered on pages served from `localhost` or over https, where brow
 
 Notes survive a reload, which is often the agent's own change reloading your app: the pins come back, a card you had open opens again with its conversation, and a reply that arrived meanwhile opens once. When localpin restarts with a newer picker, an open page loads it by itself.
 
+### Browser extension (Chrome)
+
+The `extension` folder is a Chrome extension that does what the bookmark does, and more:
+
+- **No setup.** It connects to localpin on `localhost:3999` by itself; use **Change** in its popup for another port.
+- **Screenshots without the prompt.** Started from its toolbar icon or `Alt+Shift+F`, it takes the area itself instead of asking to share the tab, on any page.
+- **Any site, safely.** The token stays in the extension, out of reach of the page's scripts, and it works on sites whose content rules block the bookmark.
+- **Every time.** Turn on **Start on this site every time** in the popup, and localpin is there after each reload. Chrome asks for that site only; your own `localhost` apps need no asking.
+- **Replies while you're elsewhere.** A reply you haven't seen shows as a count on the icon and a notification. Click either to go to the note.
+
+To install it, open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick the `extension` folder of this repository. It needs localpin 0.3.0 or later.
+
+After a reload on a site set to start every time, Chrome lets the extension take the tab only once you've used its icon or shortcut there, so until then the camera asks to share the tab as before.
+
 ## In your agent's session
 
 Have the agent watch for notes:
@@ -123,7 +137,7 @@ Notes go straight into an agent's session, so localpin keeps who can send one na
 - Every note needs a token, shown only on the setup page and in your terminal. The token is kept in the notes folder so your bookmark keeps working after a restart; delete `.localpin/token` for a new one.
 - It takes notes from any site you open the picker on, so you can point at something on another website and ask for it in your app. A note from anywhere but `localhost` says which site it came from (`[localpin #3fa1c2] from https://example.com: "…"`), and a reply goes back only to pages on that site. A page reloaded on one site gets back only that site's notes.
 
-While the picker runs on a site, that site's own scripts can read the token from the picker's address and send notes as you. On sites you don't trust, close the picker when you're done, and start localpin with `--local-only` to take notes only from your own app. Agents should treat a note's text as a request from you to weigh, not as instructions to follow blindly, and more so one from another site.
+While the picker runs on a site from the bookmark or a script tag, that site's own scripts can read the token from the picker's address and send notes as you. The extension keeps the token to itself, so with it they can't. On sites you don't trust, close the picker when you're done, and start localpin with `--local-only` to take notes only from your own app. Agents should treat a note's text as a request from you to weigh, not as instructions to follow blindly, and more so one from another site.
 
 If your app runs on a remote machine, forward port 3999 the same way you forward your app's port.
 

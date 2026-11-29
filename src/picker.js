@@ -1,5 +1,6 @@
 // localpin picker: point at an element, leave a note, and it goes to the local localpin server.
-// The server fills in its own address and this run's token when it serves the file.
+// The server fills in its own address and this run's token when it serves the file; the extension
+// builds its own copy, which asks the extension instead.
 (() => {
   if (window.__localpin) {
     window.__localpin.toggle();
@@ -10,6 +11,65 @@
   const VERSION = "__LOCALPIN_VERSION__";
   // The localpin mark's paths, a compass in a 200 × 200 box; the server puts them in.
   const MARK = "__LOCALPIN_MARK__";
+  // Built into the extension, the picker runs in the extension's own world, beside its bridge.
+  const EXTENSION = "__LOCALPIN_EXTENSION__" === "yes";
+  if (EXTENSION) {
+    // A picker the page loaded itself, from the bookmark or a script tag, already has the page.
+    if (document.querySelector("localpin-root:not([data-extension])")) return;
+    // One left by an earlier copy of the extension, which can no longer reach it, goes.
+    for (const stale of document.querySelectorAll("localpin-root[data-extension]")) stale.remove();
+  }
+
+  /**
+   * How this picker reaches localpin. Served by localpin, it calls the server with this run's token.
+   * In the extension it asks the extension, which holds the token where the page's scripts can't
+   * read it, and which takes screenshots without asking to share the tab.
+   */
+  const link = EXTENSION
+    ? globalThis.__localpinBridge
+    : {
+        async post(path, body) {
+          const response = await fetch(`${SERVER}${path}`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-localpin-token": TOKEN },
+            body: JSON.stringify(body),
+          });
+          if (!response.ok) throw new Error(`${response.status}`);
+          return response.json();
+        },
+        async shot(blob) {
+          const response = await fetch(`${SERVER}/shot`, {
+            method: "POST",
+            headers: { "content-type": blob.type || "image/png", "x-localpin-token": TOKEN },
+            body: blob,
+          });
+          if (!response.ok) throw new Error(`screenshot ${response.status}`);
+          return (await response.json()).shot;
+        },
+        async notes() {
+          const response = await fetch(`${SERVER}/notes?t=${TOKEN}`);
+          if (!response.ok) throw new Error(`${response.status}`);
+          return response.json();
+        },
+        listen({ hello, reply }) {
+          const events = new EventSource(`${SERVER}/events?t=${TOKEN}`);
+          events.addEventListener("hello", (event) => {
+            try {
+              hello(JSON.parse(event.data).version);
+            } catch {
+              // An older server says nothing of its version.
+            }
+          });
+          events.onmessage = (event) => {
+            try {
+              reply(JSON.parse(event.data));
+            } catch {
+              // Not a reply.
+            }
+          };
+          return () => events.close();
+        },
+      };
   const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
   const SEND_KEYS = MAC ? "⌘↵" : "Ctrl↵";
   const AREA_MIN = 6;
@@ -18,6 +78,7 @@
   // Everything lives in a shadow root, so the app's styles can't touch it and it can't touch them.
   const host = document.createElement("localpin-root");
   host.style.cssText = "all: initial; position: fixed; inset: 0; pointer-events: none; z-index: 2147483647";
+  if (EXTENSION) host.dataset.extension = "";
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `
 <style>
@@ -154,7 +215,7 @@
   <div class="setting"><span id="keep-label">Keep picker on</span><button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="keep-label"></button></div>
   <p>After you send a note, keep picking until you click Picking or press Esc.</p>
 </div>
-<div class="dock"><button class="gear" type="button" aria-label="Settings" aria-expanded="false" title="Settings"></button><button class="fab" type="button" aria-pressed="false" title="Pick an element to comment on (Alt+Shift+F)"></button></div>`;
+<div class="dock"><button class="gear" type="button" aria-label="Settings" aria-expanded="false" title="Settings"></button><button class="fab" type="button" aria-pressed="false" title="Pick an element to comment on${EXTENSION ? "" : " (Alt+Shift+F)"}"></button></div>`;
   document.documentElement.appendChild(host);
 
   const $ = (selector) => root.querySelector(selector);
@@ -720,9 +781,10 @@
 
   // ---- Screenshots -------------------------------------------------------------------------------
 
-  // The browser asks the person to share this tab, which only a page served over https or from
-  // localhost may ask; elsewhere the camera isn't offered.
-  const CAN_SHOOT = Boolean(navigator.mediaDevices?.getDisplayMedia) && window.isSecureContext;
+  // The extension takes the tab's picture itself. Otherwise the browser asks the person to share this
+  // tab, which only a page served over https or from localhost may ask; elsewhere there's no camera.
+  const CAN_SHARE = Boolean(navigator.mediaDevices?.getDisplayMedia) && window.isSecureContext;
+  const CAN_SHOOT = EXTENSION || CAN_SHARE;
   const MAX_SHOT_WIDTH = 1600;
   let shot = null; // { blob, width, height }
 
@@ -750,8 +812,37 @@
     else await new Promise((done) => setTimeout(done, 200));
   }
 
-  /** The area as the person sees it, from a capture of this tab that stops as soon as it is taken. */
+  /** The area cut from a picture of the whole tab, `frame` pixels across its viewport. */
+  async function cropped(source, frame, area) {
+    const crop = cropOf(area, frame, { width: window.innerWidth, height: window.innerHeight });
+    const canvas = document.createElement("canvas");
+    canvas.width = crop.width;
+    canvas.height = crop.height;
+    canvas.getContext("2d").drawImage(source, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, crop.width, crop.height);
+    const blob = await new Promise((done) => canvas.toBlob(done, "image/png"));
+    if (!blob) throw new Error("The screenshot couldn't be made.");
+    return { blob, canvas, width: crop.width, height: crop.height };
+  }
+
+  /**
+   * The area as the person sees it. The extension takes the visible tab with localpin's own marks
+   * hidden for two frames; where it may not yet (until its icon or shortcut is used on this tab),
+   * the browser asks to share the tab instead.
+   */
   async function capture(area) {
+    if (EXTENSION) {
+      host.style.visibility = "hidden";
+      try {
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const image = await link.capture();
+        return await cropped(image, { width: image.width, height: image.height }, area);
+      } catch (error) {
+        if (error?.code !== "no-access" || !CAN_SHARE) throw error;
+        toast([[true, "Share this tab to take it. "], [false, "To skip this, start localpin from its toolbar icon or shortcut."]]);
+      } finally {
+        host.style.visibility = "";
+      }
+    }
     const stream = await navigator.mediaDevices.getDisplayMedia({
       video: { displaySurface: "browser" },
       audio: false,
@@ -770,14 +861,7 @@
       video.srcObject = stream;
       await video.play();
       await cleanFrame(video);
-      const crop = cropOf(area, { width: video.videoWidth, height: video.videoHeight }, { width: window.innerWidth, height: window.innerHeight });
-      const canvas = document.createElement("canvas");
-      canvas.width = crop.width;
-      canvas.height = crop.height;
-      canvas.getContext("2d").drawImage(video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, crop.width, crop.height);
-      const blob = await new Promise((done) => canvas.toBlob(done, "image/png"));
-      if (!blob) throw new Error("The screenshot couldn't be made.");
-      return { blob, canvas, width: crop.width, height: crop.height };
+      return await cropped(video, { width: video.videoWidth, height: video.videoHeight }, area);
     } finally {
       host.style.visibility = "";
       for (const each of stream.getTracks()) each.stop();
@@ -909,15 +993,7 @@
     }, 500),
   ];
 
-  async function post(path, body) {
-    const response = await fetch(`${SERVER}${path}`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-localpin-token": TOKEN },
-      body: JSON.stringify(body),
-    });
-    if (!response.ok) throw new Error(`${response.status}`);
-    return response.json();
-  }
+  const post = (path, body) => link.post(path, body);
 
   async function send(event) {
     event.preventDefault();
@@ -929,15 +1005,7 @@
       const pageArea = area ? { x: area.left + window.scrollX, y: area.top + window.scrollY, width: area.width, height: area.height } : undefined;
       const described = elements.map(describe);
       let taken;
-      if (shot) {
-        const response = await fetch(`${SERVER}/shot`, {
-          method: "POST",
-          headers: { "content-type": shot.blob.type || "image/png", "x-localpin-token": TOKEN },
-          body: shot.blob,
-        });
-        if (!response.ok) throw new Error(`screenshot ${response.status}`);
-        taken = { file: (await response.json()).shot, width: shot.width, height: shot.height };
-      }
+      if (shot) taken = { file: await link.shot(shot.blob), width: shot.width, height: shot.height };
       const { id } = await post("/feedback", {
         comment,
         url: location.href,
@@ -1098,6 +1166,8 @@
     }
   };
   const replyKey = (entry) => `${entry.id}@${entry.reply?.at}`;
+  /** The tab is showing and its window has focus: you are looking at it, not at your terminal. */
+  const inView = () => document.visibilityState === "visible" && document.hasFocus();
   // The card open in this tab, so a reload, or this picker swapping itself for a newer one, opens it again.
   const OPEN_KEY = "localpin:open";
   const remember = (id) => {
@@ -1123,6 +1193,8 @@
     } catch {
       // Storage refused: a reply may open again after a reload, which is harmless.
     }
+    // The extension counts replies not yet seen on its icon; one shown in the tab you are in is seen.
+    if (EXTENSION && entry.reply && inView()) link.seen(entry.id, entry.reply.at);
   }
 
   /** The reply as a card: who and when, the note it answers, its words, and what the person can do. */
@@ -1267,9 +1339,7 @@
   async function restore() {
     let list;
     try {
-      const response = await fetch(`${SERVER}/notes?t=${TOKEN}`);
-      if (!response.ok) return;
-      list = await response.json();
+      list = await link.notes();
     } catch {
       return;
     }
@@ -1312,7 +1382,7 @@
 
   // ---- Updating itself ------------------------------------------------------------------------
 
-  let events;
+  let unlisten;
   /**
    * localpin restarted with a newer picker: once nothing is being written, this copy takes itself
    * down and loads the new one, which puts the notes back.
@@ -1332,45 +1402,52 @@
 
   function teardown() {
     setPicking(false);
-    events?.close();
+    unlisten?.();
     for (const timer of timers) clearInterval(timer);
     document.removeEventListener("keydown", onDocumentKey, true);
     document.removeEventListener("keyup", onKeyUp, true);
     document.removeEventListener("pointerdown", closePrefsOutside, true);
     window.removeEventListener("scroll", schedule, { capture: true });
     window.removeEventListener("resize", schedule);
+    document.removeEventListener("visibilitychange", onBack);
+    window.removeEventListener("focus", onBack);
     host.remove();
     delete window.__localpin;
   }
 
-  function listen() {
-    events = new EventSource(`${SERVER}/events?t=${TOKEN}`);
-    events.addEventListener("hello", (event) => {
-      try {
-        const { version } = JSON.parse(event.data);
-        if (version && version !== VERSION) update(version);
-      } catch {
-        // An older server says nothing of its version.
-      }
-    });
-    events.onmessage = (event) => {
-      let reply;
-      try {
-        reply = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-      const entry = notes.get(reply.id);
-      if (!entry) return; // a note from another page or an earlier visit
-      const kind = reply.kind ?? (reply.done === false ? "update" : "done");
-      entry.reply = { ...reply, received: Date.now() };
-      entry.thread.push({ from: "agent", text: reply.message, kind, at: reply.at });
-      entry.status = kind === "ask" ? "ask" : kind === "update" ? "update" : "done";
-      setPin(entry);
-      placeAll();
-      showCard(entry);
-    };
+  /** A reply to one of this page's notes goes into its card; says whether the note was this page's. */
+  function onReply(reply) {
+    const entry = notes.get(reply?.id);
+    if (!entry) return false; // a note from another page or an earlier visit
+    // The extension may bring a reply twice, when it reconnects after the browser put it to sleep.
+    if (entry.thread.some((message) => message.from === "agent" && message.at && message.at === reply.at)) return true;
+    const kind = reply.kind ?? (reply.done === false ? "update" : "done");
+    entry.reply = { ...reply, received: Date.now() };
+    entry.thread.push({ from: "agent", text: reply.message, kind, at: reply.at });
+    entry.status = kind === "ask" ? "ask" : kind === "update" ? "update" : "done";
+    setPin(entry);
+    placeAll();
+    showCard(entry);
+    return true;
   }
+
+  function listen() {
+    unlisten = link.listen({
+      // The extension carries its own picker, so only a served one swaps itself for a newer one.
+      hello: (version) => {
+        if (!EXTENSION && version && version !== VERSION) update(version);
+      },
+      reply: onReply,
+    });
+  }
+
+  // A reply that came while you were in another tab or app is seen when you come back to its card.
+  function onBack() {
+    if (!EXTENSION || !inView()) return;
+    for (const entry of notes.values()) if (entry.card && entry.reply) link.seen(entry.id, entry.reply.at);
+  }
+  document.addEventListener("visibilitychange", onBack);
+  window.addEventListener("focus", onBack);
 
   // ---- Wiring ------------------------------------------------------------------------------------
 
@@ -1430,7 +1507,8 @@
       showPrefs(false);
       return;
     }
-    if (event.altKey && event.shiftKey && event.code === "KeyF") {
+    // In the extension the shortcut is the browser's, so it works before localpin is on the page.
+    if (!EXTENSION && event.altKey && event.shiftKey && event.code === "KeyF") {
       event.preventDefault();
       if (!pop.hidden) closeComposer();
       setPicking(!picking);
@@ -1443,5 +1521,17 @@
 
   listen();
   restore();
-  window.__localpin = { toggle: () => setPicking(!picking) };
+  window.__localpin = {
+    toggle: () => {
+      if (!pop.hidden) closeComposer();
+      setPicking(!picking);
+    },
+    teardown,
+    // The extension opens a note's card when its notification is clicked.
+    open: (id) => {
+      const entry = notes.get(id);
+      if (entry) showCard(entry);
+      return Boolean(entry);
+    },
+  };
 })();
