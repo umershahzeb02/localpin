@@ -37,7 +37,7 @@ Press **Send**, or `Ctrl+Enter` (`⌘↵` on a Mac). The note's card opens below
 
 ### Screenshots
 
-After you drag out an area, a camera button sits just below it. Press it and the browser asks to share this tab; localpin then takes a screenshot of the area, without its own outlines, and puts it in your note with an × to remove it. Sharing stops as soon as the shot is taken, so the browser asks each time. It arrives with the note, as a PNG in `.localpin/shots/`, and the note's line gives its path so the agent can open it:
+After you pick an element, or several, or drag out an area, a camera button sits just below it. Press it and the browser asks to share this tab; localpin then takes a screenshot of what you picked (an element with a few pixels around it), without its own outlines, and puts it in your note with an × to remove it. Sharing stops as soon as the shot is taken, so the browser asks each time. It arrives with the note, as a PNG in `.localpin/shots/`, and the note's line gives its path so the agent can open it:
 
 ```text
 [localpin #3fa1c2] "Round these corners" on the area 220 × 120 at 90,90 with … · screenshot: /home/you/app/.localpin/shots/91388ea8375da789.png (220 × 120)
@@ -52,7 +52,7 @@ Notes survive a reload, which is often the agent's own change reloading your app
 The `extension` folder is a Chrome extension that does what the bookmark does, and more:
 
 - **No setup.** It connects to localpin on `localhost:3999` by itself; use **Change** in its popup for another port.
-- **Screenshots without the prompt.** Started from its toolbar icon or `Alt+Shift+F`, it takes the area itself instead of asking to share the tab, on any page.
+- **Screenshots without the prompt.** Started from its toolbar icon or `Alt+Shift+F`, it takes the screenshot itself instead of asking to share the tab, on any page.
 - **Any site, safely.** The token stays in the extension, out of reach of the page's scripts, and it works on sites whose content rules block the bookmark.
 - **Every time.** Turn on **Start on this site every time** in the popup, and localpin is there after each reload. Chrome asks for that site only; your own `localhost` apps need no asking.
 - **Replies while you're elsewhere.** A reply you haven't seen shows as a count on the icon and a notification. Click either to go to the note.
@@ -115,7 +115,7 @@ Each note includes:
 
 - your comment, the page URL and its title;
 - the element's tag, its visible text and label, and a CSS selector, for each element picked (up to 20), and the area if you dragged one;
-- the area's screenshot, if you took one: a PNG, JPEG or WebP of at most 8 MB, kept in `.localpin/shots/`;
+- the screenshot, if you took one: a PNG, JPEG or WebP of at most 8 MB, kept in `.localpin/shots/`;
 - its position and the viewport size;
 - in React development builds, the chain of components it sits in, for example `SchedulePage > TodayWorkspace > Button`, with framework layers left out. On React 18 and earlier it also includes the source file and line.
 

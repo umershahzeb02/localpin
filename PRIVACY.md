@@ -11,7 +11,7 @@ A note holds:
 - the comment you wrote;
 - the page's address and title, and the size of the window;
 - a description of each element you picked: its tag, role and label, a CSS selector, its component names and source file where the page's framework shows them, its size and position, up to 300 characters of its text and up to 800 characters of its HTML;
-- the area you dragged, and a screenshot of that area if you took one.
+- the area you dragged, if you dragged one, and a screenshot of what you picked if you took one.
 
 The server writes notes and screenshots to a folder in your project, where your coding agent reads them. Its replies come back to the page you wrote the note on.
 
@@ -31,4 +31,4 @@ The server writes notes and screenshots to a folder in your project, where your 
 
 Open an issue at https://github.com/umershahzeb02/localpin/issues.
 
-Last updated: 29 November 2026.
+Last updated: 30 November 2026.

@@ -306,7 +306,7 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
       return;
     }
     if (req.method === "POST" && url.pathname === "/shot") {
-      // A screenshot of an area, taken by the page, kept until its note is sent with its name.
+      // A screenshot taken by the page, kept until its note is sent with its name.
       if (!tokenOk || !siteAllowed) {
         res.writeHead(403, cors).end(JSON.stringify({ error: "not allowed" }));
         return;

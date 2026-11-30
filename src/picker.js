@@ -189,7 +189,7 @@
 <div class="box hl" hidden></div>
 <div class="box start" hidden></div>
 <div class="box area" hidden></div>
-<button class="cam" type="button" hidden aria-label="Screenshot this area" title="Screenshot this area"></button>
+<button class="cam" type="button" hidden aria-label="Screenshot" title="Screenshot"></button>
 <div class="tag" hidden></div>
 <div class="bar" hidden>
   <span><kbd data-key="up">↑</kbd>Parent</span>
@@ -700,7 +700,9 @@
   const union = (rects) => {
     const left = Math.min(...rects.map((r) => r.left));
     const top = Math.min(...rects.map((r) => r.top));
-    return { left, top, width: Math.max(...rects.map((r) => r.right)) - left, height: Math.max(...rects.map((r) => r.bottom)) - top };
+    const right = Math.max(...rects.map((r) => r.right));
+    const bottom = Math.max(...rects.map((r) => r.bottom));
+    return { left, top, right, bottom, width: right - left, height: bottom - top };
   };
 
   function openComposer(target) {
@@ -740,6 +742,9 @@
       pickedList.hidden = false;
     }
     composerRect = area ? { ...area, right: area.left + area.width, bottom: area.top + area.height } : union(elements.map((each) => each.getBoundingClientRect()));
+    const what = area ? "this area" : elements.length > 1 ? "these elements" : "this element";
+    cam.setAttribute("aria-label", `Screenshot ${what}`);
+    cam.title = `Screenshot ${what}`;
     removeShot();
     pop.hidden = false;
     placeComposer();
@@ -747,7 +752,7 @@
     note.focus();
   }
 
-  /** The note box below what it is about, or above where there's no room; an area's camera between. */
+  /** The note box below what it is about, or above where there's no room; the camera between. */
   let composerRect = null;
   function placeComposer() {
     const rect = composerRect;
@@ -755,8 +760,8 @@
     const width = 340;
     const height = pop.offsetHeight || 180;
     const left = Math.min(Math.max(8, rect.left), window.innerWidth - width - 8);
-    // An area keeps a row under it for the camera, unless its screenshot is already taken.
-    const camera = composing?.area && CAN_SHOOT && !shot;
+    // What's picked keeps a row under it for the camera, unless its screenshot is already taken.
+    const camera = Boolean(composing) && CAN_SHOOT && !shot;
     const under = rect.top + rect.height + (camera ? 50 : 10);
     const above = rect.top - height - 10;
     // Below where it fits, else above; where neither does, as low as the window lets it, so it
@@ -770,7 +775,7 @@
     Object.assign(pop.style, { left: `${left}px`, top: `${top}px` });
     cam.hidden = !camera;
     if (camera) {
-      // Just below the area's bottom edge, at its right; inside its corner where the page ends first.
+      // Just below what's picked, at its right; inside its corner where the page ends first.
       const below = rect.bottom + 8;
       Object.assign(cam.style, {
         left: `${Math.min(Math.max(8, rect.right - 32), window.innerWidth - 40)}px`,
@@ -872,7 +877,7 @@
   function attachShot(taken) {
     shot = taken;
     taken.canvas.setAttribute("role", "img");
-    taken.canvas.setAttribute("aria-label", `Screenshot of the area, ${taken.width} × ${taken.height}`);
+    taken.canvas.setAttribute("aria-label", `Screenshot, ${taken.width} × ${taken.height}`);
     shotBox.replaceChildren(
       taken.canvas,
       el("button", { type: "button", class: "x", "aria-label": "Remove screenshot", title: "Remove screenshot", onclick: () => { removeShot(); placeComposer(); note.focus(); } }, icon(CLOSE, 14)),
@@ -888,9 +893,31 @@
     shotBox.hidden = true;
   }
 
+  const SHOT_MARGIN = 8;
+
+  /**
+   * What the screenshot takes: the area as dragged, or the picked elements where they are now, with a
+   * little of what's around them, cut to the window. Nothing when they're out of view.
+   */
+  function shotArea({ elements, area }) {
+    if (area) return area;
+    const rects = elements.map((each) => each.getBoundingClientRect()).filter((rect) => rect.width || rect.height);
+    if (!rects.length) return null;
+    const box = union(rects);
+    const left = Math.max(0, box.left - SHOT_MARGIN);
+    const top = Math.max(0, box.top - SHOT_MARGIN);
+    const right = Math.min(window.innerWidth, box.left + box.width + SHOT_MARGIN);
+    const bottom = Math.min(window.innerHeight, box.top + box.height + SHOT_MARGIN);
+    return right - left >= 1 && bottom - top >= 1 ? { left, top, width: right - left, height: bottom - top } : null;
+  }
+
   async function shoot() {
-    const area = composing?.area;
-    if (!area || cam.getAttribute("aria-busy") === "true") return;
+    if (!composing || cam.getAttribute("aria-busy") === "true") return;
+    const area = shotArea(composing);
+    if (!area) {
+      toast([[true, "No screenshot. "], [false, "Scroll what you picked into view, then try again."]]);
+      return;
+    }
     cam.setAttribute("aria-busy", "true");
     try {
       attachShot(await capture(area));

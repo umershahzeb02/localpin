@@ -35,7 +35,7 @@ How it works
 
 What the extension adds
 • Connects to localpin on its own; nothing to set up.
-• Takes screenshots of an area without asking to share the tab.
+• Screenshots what you picked, an element or an area, without asking to share the tab.
 • Works on any site, including ones whose security rules block bookmarklets, and keeps its token out of reach of the page's scripts.
 • Can start on a site every time you open it.
 • Shows replies on its icon and as notifications while you're in your terminal.
@@ -55,7 +55,7 @@ localpin lets a developer point at elements of a web page and send a note about 
 
 | Permission | Justification |
 | --- | --- |
-| activeTab | When the user clicks the icon or presses the shortcut, localpin starts on that tab and can screenshot the area the user picked, without asking them to share the tab. |
+| activeTab | When the user clicks the icon or presses the shortcut, localpin starts on that tab and can screenshot the element or area the user picked, without asking them to share the tab. |
 | scripting | Injects localpin's picker into the tab the user starts it on, and registers it to start on sites where the user turned on "Start on this site every time". |
 | storage | Keeps the localpin server's address, the token it pairs with, the sites set to start every time, and replies the user hasn't seen yet. |
 | alarms | Wakes the background worker every 30 seconds so it keeps listening for the agent's replies from the localpin server. |
@@ -69,7 +69,7 @@ No, I am not using remote code. All JavaScript is in the package. The extension 
 
 ### Data usage
 
-Tick **Website content**: the comment the user writes, the page's address and title, a description of the elements they picked, and an optional screenshot of an area. It is sent only to the localpin server the user runs on their own computer, never to the developer or a third party.
+Tick **Website content**: the comment the user writes, the page's address and title, a description of the elements they picked, and an optional screenshot of what they picked. It is sent only to the localpin server the user runs on their own computer, never to the developer or a third party.
 
 Tick all three certifications: not sold to third parties, not used or transferred for purposes unrelated to the item's single purpose, not used or transferred to determine creditworthiness or for lending.
 
