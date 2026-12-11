@@ -40,7 +40,7 @@ test("the extension's manifest has the package's version, and every file it name
 });
 
 test("the popup and the scripts the extension puts on a page are there", () => {
-  for (const file of ["popup.html", "popup.js", "popup.css", "bridge.js", "picker.js", "mark.js"]) {
+  for (const file of ["popup.html", "popup.js", "popup.css", "bridge.js", "picker.js", "mark.js", "hook.js"]) {
     assert.ok(existsSync(join(root, "extension", file)), file);
   }
   const background = read("extension/background.js");

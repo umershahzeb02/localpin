@@ -37,6 +37,10 @@
     shot: async (blob) => (await ask({ type: "shot", mime: blob.type || "image/png", data: await base64(blob) })).json.shot,
     notes: async () => (await ask({ type: "notes" })).json,
     capture: async () => imageOf((await ask({ type: "capture" })).dataUrl),
+    /** The hook, run by the extension in the page's own world, where React's names and the page's requests and errors are. */
+    hook: async () => {
+      await ask({ type: "hook" });
+    },
     seen: (id, at) => {
       try {
         chrome.runtime.sendMessage({ type: "seen", id, at }).catch(() => {});

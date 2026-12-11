@@ -64,7 +64,7 @@ function showReplies(unread) {
         el(
           "button",
           { type: "button", class: "reply", onclick: () => ask({ type: "open", key: item.key }).then(() => window.close()) },
-          el("span", { class: `head${item.kind === "ask" ? " ask" : ""}` }, el("span", { text: item.kind === "ask" ? "Question" : "Done" }), el("span", { class: "when", text: ago(item.at) })),
+          el("span", { class: `head${item.kind === "ask" || item.kind === "watch" ? " ask" : ""}` }, el("span", { text: item.kind === "ask" || item.kind === "watch" ? "Question" : "Done" }), el("span", { class: "when", text: ago(item.at) })),
           el("span", { class: "msg", text: item.message }),
           ...(item.comment ? [el("span", { class: "about", text: `On "${item.comment}"` })] : []),
         ),

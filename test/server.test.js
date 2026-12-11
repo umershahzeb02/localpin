@@ -4,8 +4,8 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { lineFor } from "../src/format.js";
-import { cleanNote, isLocalOrigin, startServer } from "../src/server.js";
+import { lineFor, timelineLines } from "../src/format.js";
+import { cleanNote, cleanObservation, isLocalOrigin, startServer } from "../src/server.js";
 
 let running;
 let dir;
@@ -256,10 +256,10 @@ test("a note can be about several elements, or an area with what is inside it", 
   assert.equal(one.element.tag, "a");
 });
 
-test("the setup page offers the bookmark or the script tag, the command, and a prompt to paste", async () => {
+test("the setup page offers the bookmark or the script tag, the command, a prompt to paste, and the MCP server", async () => {
   const page = await call("/");
   assert.equal(page.status, 200);
-  for (const words of ["These links stay the same", "Add it to your app", "Drag to your bookmarks bar", "Script tag", "npx localpin watch", "in the background and monitor it", "Click localpin"])
+  for (const words of ["These links stay the same", "Add it to your app", "Drag to your bookmarks bar", "Script tag", "npx localpin watch", "in the background and monitor it", "claude mcp add localpin -- npx -y localpin mcp", "Click localpin"])
     assert.ok(page.body.includes(words), words);
   assert.ok(page.body.includes(`picker.js?t=${running.token}`));
 });
@@ -532,4 +532,98 @@ test("with --local-only, the extension may act only for a local site or one allo
     await strict.stop();
     rmSync(strictDir, { recursive: true, force: true });
   }
+});
+
+/** What Observe sends: the Save button that jumps, and whose save fails, as on the design canvas. */
+const observation = (frames) => ({
+  mode: "person",
+  target: "SaveButton button “Save”, 80 × 36 at 816, 360",
+  duration: 8.2,
+  stopped: "the person stopped it",
+  counts: { changes: 12, requests: 2, failed: 2, errors: 2, you: 3 },
+  events: [
+    { t: 0, kind: "start", text: "SaveButton button “Save”, 80 × 36 at 816, 360" },
+    { t: 1.21, kind: "you", text: "clicked “Save”" },
+    { t: 1.22, kind: "text", text: "“Save” → “Saving…”" },
+    { t: 1.22, kind: "request", text: "POST /api/settings → 500 in 340 ms", method: "POST", url: "/api/settings", status: 500, ms: 340 },
+    { t: 8.2, kind: "stop", text: "the person stopped it", reason: "person" },
+  ],
+  rows: [
+    { t: 0, kind: "start", text: "SaveButton button “Save”, 80 × 36 at 816, 360" },
+    { t: 1.21, kind: "you", text: "clicked “Save”" },
+    { t: 6.11, kind: "again", text: "the same as at +1.22: 6 changes, POST → 500 and the TypeError" },
+    { t: 8.2, kind: "stop", text: "the person stopped it", reason: "person" },
+  ],
+  ...(frames ? { frames: { file: frames, at: [0, 1.22, 1.56, 6.11] } } : {}),
+});
+
+test("a note can carry what Observe saw: its timeline and frames kept by the note's id, both named in its line", async () => {
+  const { shot } = JSON.parse((await call("/shot", { method: "POST", headers: shotHeaders(), body: PNG })).body);
+  const sent = await call("/feedback", { method: "POST", headers: pageHeaders(), body: { ...note, observation: observation(shot) } });
+  assert.equal(sent.status, 201);
+  const saved = savedNote(sent);
+  const timeline = join(running.store.observations, `${saved.id}.json`);
+  const frames = join(running.store.shots, `${saved.id}-frames.png`);
+  assert.deepEqual(saved.observation, { id: saved.id, path: timeline, duration: 8.2, counts: { changes: 12, requests: 2, failed: 2, errors: 2, you: 3 }, frames });
+  assert.ok(existsSync(frames));
+  assert.ok(!existsSync(join(running.store.shots, shot)));
+  const kept = JSON.parse(readFileSync(timeline, "utf8"));
+  assert.equal(kept.note, saved.id);
+  assert.equal(kept.url, note.url);
+  assert.deepEqual(kept.frames, { path: frames, at: [0, 1.22, 1.56, 6.11] });
+  assert.equal(kept.events[3].status, 500);
+  assert.ok(
+    lineFor(saved).includes(
+      ` at http://localhost:3000/x · observed 8.2 s: 12 changes, 2 requests (2 failed), 2 errors · timeline: ${timeline} · frames: ${frames} · selector: form > button`,
+    ),
+  );
+  assert.deepEqual(timelineLines(kept), [
+    '+0.00  start    SaveButton button "Save", 80 × 36 at 816, 360',
+    '+1.21  you      clicked "Save"',
+    "+6.11  again    the same as at +1.22: 6 changes, POST → 500 and the TypeError",
+    "+8.20  stop     the person stopped it",
+  ]);
+});
+
+test("an observation keeps only what it may carry, and its frames only from a picture uploaded here", () => {
+  const cleaned = cleanObservation({
+    ...observation("../../etc/passwd"),
+    events: [...Array(700)].map((_, i) => ({ t: i, kind: i % 2 ? "text" : "nonsense", text: "x".repeat(900), extra: "dropped" })),
+  });
+  assert.equal(cleaned.frames, undefined);
+  assert.equal(cleaned.events.length, 300);
+  assert.equal(cleaned.events[0].text.length, 400);
+  assert.equal(cleaned.events[0].extra, undefined);
+  assert.equal(cleanObservation({ counts: {} }), undefined);
+});
+
+test("the agent can ask to watch, for up to a minute, and hears what was watched, or not now", async () => {
+  const sent = await call("/feedback", { method: "POST", headers: pageHeaders(), body: note });
+  const { id } = JSON.parse(sent.body);
+  const asked = await call("/reply", {
+    method: "POST",
+    headers: { "x-localpin-token": running.token },
+    body: { id, message: "May I watch Save while you try it?", kind: "watch", watch: { instruction: "Click Save, then change the name and click it again.", seconds: 600 } },
+  });
+  assert.equal(asked.status, 201);
+  const notes = JSON.parse((await call(`/notes?t=${running.token}`, { headers: { origin: "http://localhost:3000" } })).body);
+  const reply = notes.find((each) => each.id === id).replies.at(-1);
+  assert.equal(reply.kind, "watch");
+  assert.deepEqual(reply.watch, { instruction: "Click Save, then change the name and click it again.", seconds: 60 });
+
+  const { shot } = JSON.parse((await call("/shot", { method: "POST", headers: shotHeaders(), body: PNG })).body);
+  const watched = await call("/answer", { method: "POST", headers: pageHeaders(), body: { id, kind: "observed", observation: { ...observation(shot), mode: "agent", duration: 12.4, counts: { changes: 5, requests: 1, failed: 0, errors: 0, you: 2 } } } });
+  assert.equal(watched.status, 201);
+  const declined = await call("/answer", { method: "POST", headers: pageHeaders(), body: { id, kind: "declined" } });
+  assert.equal(declined.status, 201);
+  // Only a note there is can be watched.
+  assert.equal((await call("/answer", { method: "POST", headers: pageHeaders(), body: { id: "../x", kind: "observed", observation: observation() } })).status, 400);
+  assert.equal((await call("/answer", { method: "POST", headers: pageHeaders(), body: { id: "fff000", kind: "observed", observation: observation() } })).status, 400);
+  const lines = readFileSync(running.store.inbox, "utf8").trim().split("\n").map((line) => JSON.parse(line)).slice(-2).map(lineFor);
+  const timeline = join(running.store.observations, `${id}-2.json`);
+  assert.deepEqual(lines, [
+    `[localpin #${id}] watched 12.4 s: 5 changes, 1 request, no errors · timeline: ${timeline} · frames: ${join(running.store.shots, `${id}-2-frames.png`)}`,
+    `[localpin #${id}] not now: the person didn't start watching`,
+  ]);
+  assert.equal(JSON.parse(readFileSync(timeline, "utf8")).mode, "agent");
 });

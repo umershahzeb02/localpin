@@ -1,6 +1,6 @@
 {
   "name": "localpin",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Point at any element of your app, or any site, leave a note, and it lands in your coding agent's session.",
   "author": "Shahzeb Umer",
   "repository": {

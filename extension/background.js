@@ -328,7 +328,7 @@ function notify(item) {
   chrome.notifications.create(item.key, {
     type: "basic",
     iconUrl: chrome.runtime.getURL("icons/128.png"),
-    title: item.kind === "ask" ? "The agent has a question" : "The agent replied",
+    title: item.kind === "ask" || item.kind === "watch" ? "The agent has a question" : "The agent replied",
     message: item.message,
     contextMessage: about,
     priority: 1,
@@ -405,6 +405,12 @@ async function fromPage(message, sender) {
   if (message.type === "shot") return { json: await call("/shot", { method: "POST", body: bytesOf(message.data), type: message.mime, site }) };
   if (message.type === "notes") return { json: await call("/notes", { site }) };
   if (message.type === "capture") return { dataUrl: await captureTab(tab) };
+  if (message.type === "hook") {
+    // The hook goes into the page's own world, beside the page's scripts: it reads React's names for
+    // the picker, and while Observe runs, the page's requests and errors.
+    await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [sender.frameId ?? 0] }, world: "MAIN", files: ["hook.js"] });
+    return { ok: true };
+  }
   if (message.type === "seen") {
     await seen(`${message.id}@${message.at}`);
     return { ok: true };

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync, unwatchFile, watchFile } from "node:fs";
 import { appendLine, readLines, storeAt } from "../src/store.js";
-import { lineFor } from "../src/format.js";
+import { join } from "node:path";
+import { lineFor, timelineLines } from "../src/format.js";
 import { startServer } from "../src/server.js";
 
 const HELP = `localpin: point at any element of your app, or any site, leave a note, and it lands in your agent's session.
@@ -14,6 +15,10 @@ Usage
                                 Answer a note on the page. Plain: it's done, and the person can say
                                 Fixed or Not quite. --ask: a question they answer on the page.
                                 --open: an update while the work goes on
+  npx localpin reply <id> <message...> --watch "<what to do>" [--for <seconds>]
+                                Ask to watch the note's element while the person does what you say
+                                (30 s, at most 60). What happens comes back as a timeline
+  npx localpin timeline <id>    What Observe saw, one line per event
   npx localpin list             The latest notes and whether they have a reply
   npx localpin show <id>        Everything a note carries, as JSON
 
@@ -27,7 +32,7 @@ Options
 `;
 
 function parse(argv) {
-  const options = { port: 3999, host: "127.0.0.1", dir: ".localpin", allowOrigins: [], localOnly: false, open: false, ask: false };
+  const options = { port: 3999, host: "127.0.0.1", dir: ".localpin", allowOrigins: [], localOnly: false, open: false, ask: false, watch: undefined, seconds: undefined };
   const positional = [];
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -38,6 +43,8 @@ function parse(argv) {
     else if (arg === "--local-only") options.localOnly = true;
     else if (arg === "--open") options.open = true;
     else if (arg === "--ask") options.ask = true;
+    else if (arg === "--watch") options.watch = argv[i + 1] !== undefined && !argv[i + 1].startsWith("--") ? argv[++i] : "";
+    else if (arg === "--for") options.seconds = Number(argv[++i]);
     else if (arg === "-h" || arg === "--help") positional.unshift("help");
     else positional.push(arg);
   }
@@ -102,19 +109,20 @@ async function reply(options, args) {
   const [id, ...words] = args;
   const message = words.join(" ").trim();
   if (!id || !message) {
-    process.stderr.write("Usage: npx localpin reply <id> <message...> [--ask | --open]\n");
+    process.stderr.write('Usage: npx localpin reply <id> <message...> [--ask | --open | --watch "<what to do>" [--for <seconds>]]\n');
     process.exit(2);
   }
   const store = storeAt(options.dir);
-  const kind = options.ask ? "ask" : options.open ? "update" : "done";
+  const kind = options.watch !== undefined ? "watch" : options.ask ? "ask" : options.open ? "update" : "done";
   const done = kind === "done";
+  const watch = kind === "watch" ? { ...(options.watch ? { instruction: options.watch } : {}), ...(options.seconds ? { seconds: options.seconds } : {}) } : undefined;
   if (existsSync(store.serverFile)) {
     const running = JSON.parse(readFileSync(store.serverFile, "utf8"));
     try {
       const response = await fetch(`http://127.0.0.1:${running.port}/reply`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-localpin-token": running.token },
-        body: JSON.stringify({ id, message, kind }),
+        body: JSON.stringify({ id, message, kind, ...(watch ? { watch } : {}) }),
       });
       if (response.ok) {
         const { delivered, extensions } = await response.json();
@@ -131,7 +139,7 @@ async function reply(options, args) {
       // Not running after all: keep the reply in the file below.
     }
   }
-  appendLine(store.replies, { id, message, kind, done, at: new Date().toISOString() });
+  appendLine(store.replies, { id, message, kind, done, ...(watch ? { watch } : {}), at: new Date().toISOString() });
   process.stdout.write(`localpin isn't running, so the reply to #${id} is saved but not shown on a page.\n`);
 }
 
@@ -160,6 +168,16 @@ function show(options, args) {
   process.stdout.write(`${JSON.stringify(note, null, 2)}\n`);
 }
 
+function timeline(options, args) {
+  const id = args[0] ?? "";
+  const file = join(storeAt(options.dir).observations, `${id}.json`);
+  if (!/^[0-9a-f]{6}(?:-\d+)?$/.test(id) || !existsSync(file)) {
+    process.stderr.write(`No timeline #${id}.\n`);
+    process.exit(1);
+  }
+  process.stdout.write(`${timelineLines(JSON.parse(readFileSync(file, "utf8"))).join("\n")}\n`);
+}
+
 const { command, args, options } = parse(process.argv.slice(2));
 if (command === "help") process.stdout.write(HELP);
 else if (command === "start") await start(options);
@@ -167,6 +185,7 @@ else if (command === "watch") watch(options);
 else if (command === "reply") await reply(options, args);
 else if (command === "list") list(options);
 else if (command === "show") show(options, args);
+else if (command === "timeline") timeline(options, args);
 else {
   process.stderr.write(`Unknown command "${command}".\n\n${HELP}`);
   process.exit(2);

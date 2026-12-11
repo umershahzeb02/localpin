@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -88,6 +88,8 @@ const SHOT_TYPES = {
   "image/webp": { ext: "webp", is: (bytes) => bytes.subarray(0, 4).toString("latin1") === "RIFF" && bytes.subarray(8, 12).toString("latin1") === "WEBP" },
 };
 const SHOT_FILE = /^[0-9a-f]{16}\.(?:png|jpg|webp)$/;
+/** A note's id, as shortId makes it. */
+const NOTE_ID = /^[0-9a-f]{6}$/;
 
 const clip = (value, max) => (typeof value === "string" ? value.slice(0, max) : undefined);
 
@@ -148,17 +150,69 @@ export function cleanNote(raw) {
   };
 }
 
+/** What Observe puts in a timeline, each event one of these. */
+const EVENT_KINDS = new Set(["start", "stop", "you", "attr", "text", "size", "move", "node", "anim", "request", "error", "again"]);
+const MAX_EVENTS = 600;
+const seconds = (value, digits = 2) => (Number.isFinite(value) ? Number(Math.min(Math.max(value, 0), 600).toFixed(digits)) : 0);
+
+function cleanEvent(raw) {
+  if (!raw || typeof raw !== "object" || !EVENT_KINDS.has(raw.kind)) return [];
+  const whole = (value) => (Number.isFinite(value) ? Math.round(value) : 0);
+  return [
+    {
+      t: seconds(raw.t),
+      kind: raw.kind,
+      text: clip(raw.text, 400) ?? "",
+      ...(raw.kind === "request" ? { method: clip(raw.method, 12), url: clip(raw.url, 300), status: whole(raw.status), ms: whole(raw.ms) } : {}),
+      ...(raw.kind === "stop" && typeof raw.reason === "string" ? { reason: clip(raw.reason, 20) } : {}),
+    },
+  ];
+}
+
+/**
+ * Keeps what an observation may carry: what was watched, for how long and why it stopped, its counts,
+ * every event, the rows the timeline shows (repeats folded into "again"), and the frames picture.
+ */
+export function cleanObservation(raw) {
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.events)) return undefined;
+  const count = (key) => (Number.isFinite(raw.counts?.[key]) ? Math.max(0, Math.round(raw.counts[key])) : 0);
+  const frames =
+    raw.frames && typeof raw.frames === "object" && typeof raw.frames.file === "string" && SHOT_FILE.test(raw.frames.file) && raw.frames.file.endsWith(".png")
+      ? { file: raw.frames.file, at: Array.isArray(raw.frames.at) ? raw.frames.at.slice(0, 8).map((t) => seconds(t)) : [] }
+      : undefined;
+  const instruction = clip(raw.instruction, 300)?.trim();
+  return {
+    mode: raw.mode === "agent" ? "agent" : "person",
+    target: clip(raw.target, 300) ?? "",
+    ...(instruction ? { instruction } : {}),
+    duration: seconds(raw.duration, 1),
+    stopped: clip(raw.stopped, 80) ?? "",
+    counts: { changes: count("changes"), requests: count("requests"), failed: count("failed"), errors: count("errors"), you: count("you") },
+    events: raw.events.slice(0, MAX_EVENTS).flatMap(cleanEvent),
+    rows: (Array.isArray(raw.rows) ? raw.rows : []).slice(0, MAX_EVENTS).flatMap(cleanEvent),
+    ...(frames ? { frames } : {}),
+  };
+}
+
 /**
  * How the person answered a reply on the page: it's fixed, it's not quite, their answer to a
- * question, a reply to any other, or the thread resolved.
+ * question, a reply to any other, or the thread resolved; or, asked to be watched, what was
+ * observed, or not now.
  */
-export const ANSWER_KINDS = new Set(["fixed", "not-quite", "answer", "reply", "resolved"]);
+export const ANSWER_KINDS = new Set(["fixed", "not-quite", "answer", "reply", "resolved", "observed", "declined"]);
 
-/** Answers that close a thread, and so carry no words. */
-const CLOSING = new Set(["fixed", "resolved"]);
+/** Answers that carry no words. */
+const WORDLESS = new Set(["fixed", "resolved", "observed", "declined"]);
 
-/** What a reply is: work done, a question back to the person, or an update with the work still going. */
-export const REPLY_KINDS = new Set(["done", "ask", "update"]);
+/**
+ * What a reply is: work done, a question back to the person, an update with the work still going,
+ * or asking to watch the note's element while the person uses the page.
+ */
+export const REPLY_KINDS = new Set(["done", "ask", "update", "watch"]);
+
+/** The longest an agent may watch for, and how long when it doesn't say. */
+const WATCH_MAX = 60;
+const WATCH_DEFAULT = 30;
 
 /**
  * Starts the server: the picker script, the setup page, notes in, and replies out to every open
@@ -168,8 +222,9 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
   const store = storeAt(dir);
   const token = keptToken(store);
   const pickerSource = readFileSync(join(here, "picker.js"), "utf8");
+  const hookSource = readFileSync(join(here, "hook.js"), "utf8").trim();
   // A page running an older picker sees a different version when it reconnects, and reloads it.
-  const version = createHash("sha256").update(pickerSource).digest("hex").slice(0, 12);
+  const version = createHash("sha256").update(pickerSource).update(hookSource).digest("hex").slice(0, 12);
   // Each open page's stream, by the site the page is on: a reply goes only to its note's site.
   const listeners = new Map();
   // Which site each note came from, so its replies, and its pins after a reload, go back there only;
@@ -192,6 +247,32 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
    */
   const originAllowed = (origin) =>
     Boolean(origin) && origin !== "null" && (localOnly ? isLocalOrigin(origin, allowOrigins) : true);
+
+  /**
+   * Keeps an observation as observations/<name>.json and its frames as shots/<name>-frames.png, the
+   * frames only if the page uploaded them here. Says where each is, and what was seen, for the note.
+   */
+  const keepObservation = (observation, name, about) => {
+    const { frames, ...rest } = observation;
+    let framesPath;
+    const uploaded = frames ? join(store.shots, frames.file) : undefined;
+    if (uploaded && existsSync(uploaded)) {
+      framesPath = join(store.shots, `${name}-frames.png`);
+      renameSync(uploaded, framesPath);
+    }
+    mkdirSync(store.observations, { recursive: true });
+    const path = join(store.observations, `${name}.json`);
+    const kept = { id: name, ...about, at: new Date().toISOString(), ...rest, ...(framesPath ? { frames: { path: framesPath, at: frames.at } } : {}) };
+    writeFileSync(path, `${JSON.stringify(kept, null, 2)}\n`);
+    return { id: name, path, duration: rest.duration, counts: rest.counts, ...(framesPath ? { frames: framesPath } : {}) };
+  };
+  /** The next name for a note's watch: a1b2c3-2, then -3, after the note's own a1b2c3. */
+  const watchName = (note) => {
+    const taken = new Set(existsSync(store.observations) ? readdirSync(store.observations) : []);
+    let n = 2;
+    while (taken.has(`${note}-${n}.json`)) n += 1;
+    return `${note}-${n}`;
+  };
 
   const server = createServer(async (req, res) => {
     const origin = req.headers.origin;
@@ -256,7 +337,8 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
             .replace("__LOCALPIN_SERVER__", self)
             .replace("__LOCALPIN_TOKEN__", token)
             .replace("__LOCALPIN_VERSION__", version)
-            .replace('"__LOCALPIN_MARK__"', () => JSON.stringify(MARK_PATHS)),
+            .replace('"__LOCALPIN_MARK__"', () => JSON.stringify(MARK_PATHS))
+            .replace('"__LOCALPIN_HOOK__"', () => hookSource),
         );
       return;
     }
@@ -296,12 +378,18 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
       }
       const note = clip(body?.id, 40);
       const kind = ANSWER_KINDS.has(body?.kind) ? body.kind : undefined;
-      const text = clip(body?.text, 4000)?.trim();
-      if (!note || !kind || (!CLOSING.has(kind) && !text)) {
+      const text = WORDLESS.has(kind) ? undefined : clip(body?.text, 4000)?.trim();
+      const observation = kind === "observed" ? cleanObservation(body?.observation) : undefined;
+      if (!note || !kind || (!WORDLESS.has(kind) && !text)) {
         res.writeHead(400, cors).end(JSON.stringify({ error: "id, kind and, unless it's fixed or resolved, text are required" }));
         return;
       }
-      appendLine(store.inbox, { type: "answer", note, kind, ...(text ? { text } : {}), at: new Date().toISOString() });
+      if (kind === "observed" && (!observation || !NOTE_ID.test(note) || !knownNotes.has(note))) {
+        res.writeHead(400, cors).end(JSON.stringify({ error: "an observation of a note there is" }));
+        return;
+      }
+      const kept = observation ? keepObservation(observation, watchName(note), { note, url: knownNotes.get(note).url }) : undefined;
+      appendLine(store.inbox, { type: "answer", note, kind, ...(text ? { text } : {}), ...(kept ? { observation: kept } : {}), at: new Date().toISOString() });
       res.writeHead(201, { ...cors, "content-type": "application/json" }).end(JSON.stringify({ ok: true }));
       return;
     }
@@ -352,12 +440,16 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
         // A screenshot the note names is kept only if it was taken here: the agent opens it by path.
         const { shot, ...rest } = note;
         const path = shot ? join(store.shots, shot.file) : undefined;
+        const id = shortId();
+        const observation = cleanObservation(body?.observation);
+        if (observation?.frames && observation.frames.file === shot?.file) delete observation.frames;
         const saved = {
-          id: shortId(),
+          id,
           at: new Date().toISOString(),
           ...(site ? { origin: site } : {}),
           ...rest,
           ...(path && existsSync(path) ? { shot: { path, width: shot.width, height: shot.height } } : {}),
+          ...(observation ? { observation: keepObservation(observation, id, { note: id, url: rest.url }) } : {}),
         };
         appendLine(store.inbox, saved);
         knownNotes.set(saved.id, noteSummary(saved));
@@ -372,7 +464,13 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
       }
       // An older CLI sends done: false for a reply that leaves the note open; that is an update.
       const kind = REPLY_KINDS.has(body.kind) ? body.kind : body.done === false ? "update" : "done";
-      const reply = { id, message, kind, done: kind === "done", at: new Date().toISOString() };
+      const asked = Number(body.watch?.seconds);
+      const instruction = clip(body.watch?.instruction, 300)?.trim();
+      const watch =
+        kind === "watch"
+          ? { ...(instruction ? { instruction } : {}), seconds: Number.isFinite(asked) && asked > 0 ? Math.round(Math.min(Math.max(asked, 5), WATCH_MAX)) : WATCH_DEFAULT }
+          : undefined;
+      const reply = { id, message, kind, done: kind === "done", ...(watch ? { watch } : {}), at: new Date().toISOString() };
       appendLine(store.replies, reply);
       let delivered = 0;
       let extensions = 0;
@@ -439,6 +537,9 @@ export function startServer({ port = 3999, host = "127.0.0.1", dir = ".localpin"
     });
   });
 }
+
+/** Adds localpin to Claude Code as an MCP server, the other way to tell the agent. */
+const MCP_COMMAND = "claude mcp add localpin -- npx -y localpin mcp";
 
 const escapeHtml = (value) =>
   value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -514,6 +615,8 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
   <div class="well"><code>npx localpin watch</code>${copy("Copy the command", "npx localpin watch")}</div>
   <span class="small">Or paste this to your agent:</span>
   <div class="well"><p class="prompt">${code(prompt)}</p>${copy("Copy the prompt", prompt.replace(/`/g, ""))}</div>
+  <span class="small">Or, in Claude Code, add localpin as an MCP server:</span>
+  <div class="well"><code>${escapeHtml(MCP_COMMAND)}</code>${copy("Copy the MCP command", MCP_COMMAND)}</div>
 </div></li>
 <li><div class="card">
   <strong>Click localpin</strong>
